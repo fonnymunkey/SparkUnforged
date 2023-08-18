@@ -25,12 +25,13 @@
 package me.lucko.spark.common.sampler.async;
 
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
-
 import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.sampler.AbstractSampler;
 import me.lucko.spark.common.sampler.SamplerMode;
 import me.lucko.spark.common.sampler.SamplerSettings;
+import me.lucko.spark.common.sampler.SamplerType;
 import me.lucko.spark.common.sampler.window.ProfilingWindowUtils;
+import me.lucko.spark.common.sampler.window.WindowStatisticsCollector;
 import me.lucko.spark.common.tick.TickHook;
 import me.lucko.spark.common.util.SparkThreadFactory;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerData;
@@ -40,6 +41,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntPredicate;
+import java.util.logging.Level;
 
 /**
  * A sampler implementation using async-profiler.
@@ -55,6 +57,9 @@ public class AsyncSampler extends AbstractSampler {
     /** Responsible for aggregating and then outputting collected sampling data */
     private final AsyncDataAggregator dataAggregator;
 
+    /** Whether to force the sampler to use monotonic/nano time */
+    private final boolean forceNanoTime;
+
     /** Mutex for the current profiler job */
     private final Object[] currentJobMutex = new Object[0];
 
@@ -68,10 +73,19 @@ public class AsyncSampler extends AbstractSampler {
     private ScheduledFuture<?> socketStatisticsTask;
 
     public AsyncSampler(SparkPlatform platform, SamplerSettings settings, SampleCollector<?> collector) {
+        this(platform, settings, collector, new AsyncDataAggregator(settings.threadGrouper(), settings.ignoreSleeping()), false);
+    }
+
+    public AsyncSampler(SparkPlatform platform, SamplerSettings settings, SampleCollector<?> collector, int tickLengthThreshold) {
+        this(platform, settings, collector, new TickedAsyncDataAggregator(settings.threadGrouper(), settings.ignoreSleeping(), platform.getTickReporter(), tickLengthThreshold), true);
+    }
+
+    private AsyncSampler(SparkPlatform platform, SamplerSettings settings, SampleCollector<?> collector, AsyncDataAggregator dataAggregator, boolean forceNanoTime) {
         super(platform, settings);
         this.sampleCollector = collector;
+        this.dataAggregator = dataAggregator;
+        this.forceNanoTime = forceNanoTime;
         this.profilerAccess = AsyncProfilerAccess.getInstance(platform);
-        this.dataAggregator = new AsyncDataAggregator(settings.threadGrouper());
         this.scheduler = Executors.newSingleThreadScheduledExecutor(
                 new ThreadFactoryBuilder()
                         .setNameFormat("spark-async-sampler-worker-thread")
@@ -95,7 +109,7 @@ public class AsyncSampler extends AbstractSampler {
         int window = ProfilingWindowUtils.windowNow();
 
         AsyncProfilerJob job = this.profilerAccess.startNewProfilerJob();
-        job.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background);
+        job.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
         job.start();
         this.windowStatisticsCollector.recordWindowStartTime(window);
         this.currentJob = job;
@@ -127,13 +141,13 @@ public class AsyncSampler extends AbstractSampler {
                     // stop the previous job
                     previousJob.stop();
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    this.platform.getPlugin().log(Level.WARNING, "Failed to stop previous profiler job", e);
                 }
 
                 // start a new job
                 int window = previousJob.getWindow() + 1;
                 AsyncProfilerJob newJob = this.profilerAccess.startNewProfilerJob();
-                newJob.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background);
+                newJob.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
                 newJob.start();
                 this.windowStatisticsCollector.recordWindowStartTime(window);
                 this.currentJob = newJob;
@@ -142,7 +156,7 @@ public class AsyncSampler extends AbstractSampler {
                 try {
                     this.windowStatisticsCollector.measureNow(previousJob.getWindow());
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    this.platform.getPlugin().log(Level.WARNING, "Failed to measure window statistics", e);
                 }
 
                 // aggregate the output of the previous job
@@ -157,7 +171,7 @@ public class AsyncSampler extends AbstractSampler {
                 //this.scheduler.execute(this::processWindowRotate);
             }
         } catch (Throwable e) {
-            e.printStackTrace();
+            this.platform.getPlugin().log(Level.WARNING, "Exception occurred while rotating profiler job", e);
         }
     }
 
@@ -172,8 +186,12 @@ public class AsyncSampler extends AbstractSampler {
         }
 
         this.scheduler.schedule(() -> {
-            stop(false);
-            this.future.complete(this);
+            try {
+                stop(false);
+                this.future.complete(this);
+            } catch (Exception e) {
+                this.future.completeExceptionally(e);
+            }
         }, delay, TimeUnit.MILLISECONDS);
     }
 
@@ -203,6 +221,7 @@ public class AsyncSampler extends AbstractSampler {
             this.scheduler.shutdown();
             this.scheduler = null;
         }
+        this.dataAggregator.close();
     }
 
     //TODO:Fix sockets
@@ -219,6 +238,16 @@ public class AsyncSampler extends AbstractSampler {
  */
 
     @Override
+    public SamplerType getType() {
+        return SamplerType.ASYNC;
+    }
+
+    @Override
+    public String getLibraryVersion() {
+        return this.profilerAccess.getVersion();
+    }
+
+    @Override
     public SamplerMode getMode() {
         return this.sampleCollector.getMode();
     }
@@ -230,7 +259,7 @@ public class AsyncSampler extends AbstractSampler {
             proto.setChannelInfo(exportProps.channelInfo());
         }
         writeMetadataToProto(proto, platform, exportProps.creator(), exportProps.comment(), this.dataAggregator);
-        writeDataToProto(proto, this.dataAggregator, exportProps.mergeMode().get(), exportProps.classSourceLookup().get());
+        writeDataToProto(proto, this.dataAggregator, AsyncNodeExporter::new, exportProps.classSourceLookup().get(), platform::createClassFinder);
         return proto.build();
     }
 

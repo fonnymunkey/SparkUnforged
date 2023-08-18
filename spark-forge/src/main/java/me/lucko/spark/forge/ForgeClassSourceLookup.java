@@ -24,6 +24,7 @@
 
 package me.lucko.spark.forge;
 
+import cpw.mods.modlauncher.TransformingClassLoader;
 import me.lucko.spark.common.sampler.source.ClassSourceLookup;
 
 public class ForgeClassSourceLookup implements ClassSourceLookup {

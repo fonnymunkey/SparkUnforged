@@ -23,15 +23,11 @@ package me.lucko.spark.common.sampler.async;
 import com.google.common.collect.ImmutableTable;
 import com.google.common.collect.Table;
 import com.google.common.io.ByteStreams;
-
 import me.lucko.spark.common.SparkPlatform;
-
 import one.profiler.AsyncProfiler;
 import one.profiler.Events;
 
-import java.io.BufferedReader;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.URL;
 import java.nio.file.Files;
@@ -39,7 +35,6 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.logging.Level;
-import java.util.stream.Collectors;
 
 /**
  * Provides a bridge between spark and async-profiler.
@@ -75,14 +70,10 @@ public class AsyncProfilerAccess {
 
         try {
             profiler = load(platform);
-
             if (isEventSupported(profiler, ProfilingEvent.ALLOC, false)) {
                 allocationProfilingEvent = ProfilingEvent.ALLOC;
             }
-
-            if (isEventSupported(profiler, ProfilingEvent.CPU, false)) {
-                profilingEvent = ProfilingEvent.CPU;
-            } else if (isEventSupported(profiler, ProfilingEvent.WALL, true)) {
+            if (isEventSupported(profiler, ProfilingEvent.WALL, true)) {
                 profilingEvent = ProfilingEvent.WALL;
             }
         } catch (Exception e) {
@@ -138,18 +129,19 @@ public class AsyncProfilerAccess {
         return supported;
     }
 
+    public String getVersion() {
+        return this.profiler.getVersion();
+    }
+
     private static AsyncProfiler load(SparkPlatform platform) throws Exception {
         // check compatibility
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT).replace(" ", "");
         String arch = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
 
-        if (os.equals("linux") && arch.equals("amd64") && isLinuxMusl()) {
-            arch = "amd64-musl";
-        }
+        String jvm = System.getProperty("java.vm.name");
 
         Table<String, String, String> supported = ImmutableTable.<String, String, String>builder()
                 .put("linux", "amd64", "linux/amd64")
-                .put("linux", "amd64-musl", "linux/amd64-musl")
                 .put("linux", "aarch64", "linux/aarch64")
                 .put("macosx", "amd64", "macos")
                 .put("macosx", "aarch64", "macos")
@@ -203,8 +195,7 @@ public class AsyncProfilerAccess {
         return false;
     }
 
-    enum ProfilingEvent {
-        CPU(Events.CPU),
+    public enum ProfilingEvent {
         WALL(Events.WALL),
         ALLOC(Events.ALLOC);
 
@@ -229,22 +220,6 @@ public class AsyncProfilerAccess {
     private static final class NativeLoadingException extends RuntimeException {
         public NativeLoadingException(Throwable cause) {
             super("A runtime error occurred whilst loading the native library", cause);
-        }
-    }
-
-    // Checks if the system is using musl instead of glibc
-    private static boolean isLinuxMusl() {
-        try {
-            InputStream stream = new ProcessBuilder("sh", "-c", "ldd `which ls`")
-                    .start()
-                    .getInputStream();
-
-            BufferedReader reader = new BufferedReader(new InputStreamReader(stream));
-            String output = reader.lines().collect(Collectors.joining());
-            return output.contains("musl"); // shrug
-        } catch (Throwable e) {
-            // ignore
-            return false;
         }
     }
 }

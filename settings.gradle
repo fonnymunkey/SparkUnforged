@@ -16,5 +16,6 @@ rootProject.name = 'spark'
 include (
         'spark-api',
         'spark-common',
-        'spark-forge'
+        'spark-forge',
+        'spark-standalone-agent'
 )

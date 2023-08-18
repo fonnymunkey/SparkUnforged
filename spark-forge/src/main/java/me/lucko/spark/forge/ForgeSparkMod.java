@@ -27,13 +27,15 @@ package me.lucko.spark.forge;
 import me.lucko.spark.forge.plugin.ForgeClientSparkPlugin;
 import me.lucko.spark.forge.plugin.ForgeLoadingSparkPlugin;
 import me.lucko.spark.forge.plugin.ForgeServerSparkPlugin;
-
-import net.minecraftforge.fml.common.FMLCommonHandler;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.server.ServerAboutToStartEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.IExtensionPoint;
+import net.minecraftforge.fml.ModContainer;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.common.event.FMLInitializationEvent;
-import net.minecraftforge.fml.common.event.FMLServerStartingEvent;
-import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
-import net.minecraftforge.fml.relauncher.Side;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import net.minecraftforge.fml.loading.FMLPaths;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -47,23 +49,34 @@ import java.nio.file.Paths;
 )
 public class ForgeSparkMod {
 
-    private static final Path configDirectory = Paths.get(new File("config").toPath() + File.separator + "spark");
-    private ForgeServerSparkPlugin activeServerPlugin;
-    private static ForgeLoadingSparkPlugin activeLoadingPlugin;
+    private final ModContainer container;
+    private final Path configDirectory;
 
-    public static String getVersion() {
-        return ForgeSparkMod.class.getAnnotation(Mod.class).version();
+    public ForgeSparkMod(FMLJavaModLoadingContext ctx) {
+        this.container = ctx.getContainer();
+        this.configDirectory = FMLPaths.CONFIGDIR.get().resolve(this.container.getModId());
+
+        ctx.getModEventBus().addListener(this::clientInit);
+        ctx.registerDisplayTest(IExtensionPoint.DisplayTest.IGNORE_ALL_VERSION);
+
+        MinecraftForge.EVENT_BUS.register(this);
     }
 
     public static Path getConfigDirectory() {
         return configDirectory;
     }
 
-    @Mod.EventHandler
-    public void clientInit(FMLInitializationEvent e) {
-        if(FMLCommonHandler.instance().getSide() == Side.CLIENT) {
-            ForgeClientSparkPlugin.register(this);
-        }
+    public void clientInit(FMLClientSetupEvent e) {
+        ForgeClientSparkPlugin.register(this, e);
+    }
+
+    @SubscribeEvent
+    public void serverInit(ServerAboutToStartEvent e) {
+        ForgeServerSparkPlugin.register(this, e);
+    }
+
+    public Path getConfigDirectory() {
+        return this.configDirectory;
     }
 
     @Mod.EventHandler
