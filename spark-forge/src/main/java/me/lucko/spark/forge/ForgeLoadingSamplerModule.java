@@ -29,7 +29,7 @@ import me.lucko.spark.common.sampler.async.AsyncProfilerAccess;
 import me.lucko.spark.common.sampler.async.AsyncSampler;
 import me.lucko.spark.common.sampler.async.SampleCollector;
 import me.lucko.spark.common.sampler.java.JavaSampler;
-import me.lucko.spark.common.sampler.node.MergeMode;
+import me.lucko.spark.common.sampler.java.MergeStrategy;
 import me.lucko.spark.common.sampler.source.ClassSourceLookup;
 import me.lucko.spark.common.util.MethodDisambiguator;
 import me.lucko.spark.forge.mixin.StateEnum;
@@ -39,6 +39,7 @@ import net.minecraftforge.fml.relauncher.Side;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 
 public class ForgeLoadingSamplerModule {
@@ -85,7 +86,7 @@ public class ForgeLoadingSamplerModule {
 
             SamplerMode mode = memAlloc ? SamplerMode.ALLOCATION : SamplerMode.EXECUTION;
 
-            ThreadGrouper threadGrouper = ThreadGrouper.parseConfigSetting(platform.getConfiguration().getOrSaveString(OPTION_THREAD_GROUPER, "by-pool"));
+            Supplier<ThreadGrouper> threadGrouper = ThreadGrouper.parseConfigSetting(platform.getConfiguration().getOrSaveString(OPTION_THREAD_GROUPER, "by-pool"));
             ThreadDumper threadDumper = ThreadDumper.parseConfigSetting(platform.getConfiguration().getOrSaveBoolean(OPTION_THREAD_DUMPER, false) ? "all" : "default");
             if(threadDumper == null) threadDumper = plugin.getDefaultThreadDumper();
 
@@ -93,7 +94,7 @@ public class ForgeLoadingSamplerModule {
             if(interval <= 0) interval = mode.defaultInterval();
             interval = (int)(mode == SamplerMode.EXECUTION ? interval * 1000d : interval);
 
-            SamplerSettings settings = new SamplerSettings(interval, threadDumper, threadGrouper, -1, false);
+            SamplerSettings settings = new SamplerSettings(interval, threadDumper, threadGrouper.get(), -1, false, false);
             Sampler sampler;
             try {
                 if(mode == SamplerMode.ALLOCATION) {
@@ -113,8 +114,8 @@ public class ForgeLoadingSamplerModule {
                     sampler = new JavaSampler(
                             platform,
                             settings,
-                            ignoreSleeping,
-                            ignoreNative
+                            null,
+                            -1
                     );
                 }
             }
@@ -157,10 +158,7 @@ public class ForgeLoadingSamplerModule {
                         sampler,
                         new Sampler.ExportProps()
                                 .creator(new CommandSender.Data("LoadingProfiler", null))
-                                .mergeMode(() -> {
-                                    MethodDisambiguator methodDisambiguator = new MethodDisambiguator();
-                                    return MergeMode.sameMethod(methodDisambiguator);
-                                })
+                                .mergeStrategy(MergeStrategy.SAME_METHOD)
                                 .classSourceLookup(() -> ClassSourceLookup.create(platform)),
                         "forgeloading_" + state.getValue() + "_" + (FMLLaunchHandler.side() == Side.CLIENT ? "client" : "server") + (sampler.getMode() == SamplerMode.ALLOCATION ? "_memalloc" : "")
                 );

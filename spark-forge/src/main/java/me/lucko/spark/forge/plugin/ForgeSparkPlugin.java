@@ -24,16 +24,6 @@
 
 package me.lucko.spark.forge.plugin;
 
-import com.mojang.brigadier.Command;
-import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
-import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import com.mojang.brigadier.builder.RequiredArgumentBuilder;
-import com.mojang.brigadier.context.CommandContext;
-import com.mojang.brigadier.suggestion.SuggestionProvider;
-import com.mojang.brigadier.suggestion.Suggestions;
-import com.mojang.brigadier.suggestion.SuggestionsBuilder;
-import com.mojang.brigadier.tree.LiteralCommandNode;
 import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.SparkPlugin;
 import me.lucko.spark.common.sampler.source.ClassSourceLookup;
@@ -45,9 +35,6 @@ import me.lucko.spark.forge.ForgeSparkMod;
 import net.minecraft.command.ICommandSender;
 import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.ModContainer;
-import net.minecraft.commands.CommandSource;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.forgespi.language.IModInfo;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -129,11 +116,11 @@ public abstract class ForgeSparkPlugin implements SparkPlugin {
     @Override
     public Collection<SourceMetadata> getKnownSources() {
         return SourceMetadata.gather(
-                ModList.get().getMods(),
-                IModInfo::getModId,
-                mod -> mod.getVersion().toString(),
-                mod -> null, // ?
-                IModInfo::getDescription
+                Loader.instance().getActiveModList(),
+                ModContainer::getModId,
+                ModContainer::getVersion,
+                mod -> mod.getMetadata().getAuthorList(),
+                mod -> mod.getMetadata().description
         );
     }
 

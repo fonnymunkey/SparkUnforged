@@ -45,7 +45,7 @@ public enum RuntimeConfiguration implements Configuration {
     public boolean getBoolean(String path, boolean def) {
         return Boolean.parseBoolean(getString(path, Boolean.toString(def)));
     }
-
+    
     @Override
     public int getInteger(String path, int def) {
         try {
@@ -102,5 +102,20 @@ public enum RuntimeConfiguration implements Configuration {
     @Override
     public void remove(String path) {
         // no-op
+    }
+    
+    @Override
+    public String getOrSaveString(String path, String def) {
+        return this.getString(path, def);
+    }
+    
+    @Override
+    public boolean getOrSaveBoolean(String path, boolean def) {
+        return this.getBoolean(path, def);
+    }
+    
+    @Override
+    public int getOrSaveInteger(String path, int def) {
+        return this.getInteger(path, def);
     }
 }

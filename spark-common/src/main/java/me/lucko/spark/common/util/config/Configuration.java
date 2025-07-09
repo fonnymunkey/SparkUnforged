@@ -51,4 +51,10 @@ public interface Configuration {
     boolean contains(String path);
 
     void remove(String path);
+    
+    String getOrSaveString(String path, String def);
+    
+    boolean getOrSaveBoolean(String path, boolean def);
+    
+    int getOrSaveInteger(String path, int def);
 }

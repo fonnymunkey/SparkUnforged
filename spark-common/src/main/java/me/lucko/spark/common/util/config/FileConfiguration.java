@@ -161,7 +161,8 @@ public class FileConfiguration implements Configuration {
     public void remove(String path) {
         this.root.remove(path);
     }
-
+    
+    @Override
     public String getOrSaveString(String path, String def) {
         if(!this.contains(path)) {
             this.setString(path, def);
@@ -169,7 +170,8 @@ public class FileConfiguration implements Configuration {
         }
         return this.getString(path, def);
     }
-
+    
+    @Override
     public boolean getOrSaveBoolean(String path, boolean def) {
         if(!this.contains(path)) {
             this.setBoolean(path, def);
@@ -177,7 +179,8 @@ public class FileConfiguration implements Configuration {
         }
         return this.getBoolean(path, def);
     }
-
+    
+    @Override
     public int getOrSaveInteger(String path, int def) {
         if(!this.contains(path)) {
             this.setInteger(path, def);

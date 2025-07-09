@@ -129,4 +129,31 @@ class CombinedConfiguration implements Configuration {
             configuration.remove(path);
         }
     }
+    
+    @Override
+    public String getOrSaveString(String path, String def) {
+        String result = def;
+        for (Configuration configuration : this.configurations) {
+            result = configuration.getOrSaveString(path, result);
+        }
+        return result;
+    }
+    
+    @Override
+    public boolean getOrSaveBoolean(String path, boolean def) {
+        boolean result = def;
+        for (Configuration configuration : this.configurations) {
+            result = configuration.getOrSaveBoolean(path, result);
+        }
+        return result;
+    }
+    
+    @Override
+    public int getOrSaveInteger(String path, int def) {
+        int result = def;
+        for (Configuration configuration : this.configurations) {
+            result = configuration.getOrSaveInteger(path, result);
+        }
+        return result;
+    }
 }

@@ -27,7 +27,6 @@ package me.lucko.spark.common;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 
-import me.lucko.bytesocks.client.BytesocksClient;
 import me.lucko.spark.common.activitylog.ActivityLog;
 import me.lucko.spark.common.api.SparkApi;
 import me.lucko.spark.common.command.Arguments;
@@ -64,7 +63,6 @@ import me.lucko.spark.common.util.config.Configuration;
 import me.lucko.spark.common.util.config.FileConfiguration;
 import me.lucko.spark.common.util.config.RuntimeConfiguration;
 import me.lucko.spark.common.util.log.SparkStaticLogger;
-import me.lucko.spark.common.ws.TrustedKeyStore;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 
@@ -75,18 +73,14 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static net.kyori.adventure.text.Component.space;
 import static net.kyori.adventure.text.Component.text;
@@ -357,7 +351,16 @@ public class SparkPlatform {
                 .filter(c -> sender.hasPermission("spark." + c.primaryAlias()))
                 .collect(Collectors.toList());
     }
-
+    
+    public Set<String> getAllSparkPermissions() {
+        return Stream.concat(
+                Stream.of("spark"),
+                this.commands.stream()
+                             .map(Command::primaryAlias)
+                             .map(alias -> "spark." + alias)
+                            ).collect(Collectors.toSet());
+    }
+    
     public boolean hasPermissionForAnyCommand(CommandSender sender) {
         return !getAvailableCommands(sender).isEmpty();
     }

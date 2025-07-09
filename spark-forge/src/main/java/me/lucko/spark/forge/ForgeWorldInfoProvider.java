@@ -39,18 +39,6 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.gen.ChunkProviderServer;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.packs.repository.PackRepository;
-import net.minecraft.server.packs.repository.PackSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.GameRules;
-import net.minecraft.world.level.entity.EntityLookup;
-import net.minecraft.world.level.entity.EntitySection;
-import net.minecraft.world.level.entity.EntitySectionStorage;
-import net.minecraft.world.level.entity.PersistentEntitySectionManager;
-import net.minecraft.world.level.entity.TransientEntitySectionManager;
 
 import java.util.*;
 
@@ -70,33 +58,6 @@ public abstract class ForgeWorldInfoProvider implements WorldInfoProvider {
 
         return list;
 	}
-	
-    protected abstract PackRepository getPackRepository();
-
-    @Override
-    public Collection<DataPackInfo> pollDataPacks() {
-        return getPackRepository().getSelectedPacks().stream()
-            .map(pack -> new DataPackInfo(
-                    pack.getId(),
-                    pack.getDescription().getString(),
-                    resourcePackSource(pack.getPackSource())
-            ))
-            .collect(Collectors.toList());
-    }
-
-    private static String resourcePackSource(PackSource source) {
-        if (source == PackSource.DEFAULT) {
-            return "none";
-        } else if (source == PackSource.BUILT_IN) {
-            return "builtin";
-        } else if (source == PackSource.WORLD) {
-            return "world";
-        } else if (source == PackSource.SERVER) {
-            return "server";
-        } else {
-            return "unknown";
-        }
-    }
 
     public static final class Server extends ForgeWorldInfoProvider {
         private final MinecraftServer server;
@@ -130,33 +91,15 @@ public abstract class ForgeWorldInfoProvider implements WorldInfoProvider {
 
             return data;
         }
-
+        
         @Override
         public GameRulesResult pollGameRules() {
-            GameRulesResult data = new GameRulesResult();
-            Iterable<ServerLevel> levels = this.server.getAllLevels();
-
-            GameRules.visitGameRuleTypes(new GameRules.GameRuleTypeVisitor() {
-                @Override
-                public <T extends GameRules.Value<T>> void visit(GameRules.Key<T> key, GameRules.Type<T> type) {
-                    String defaultValue = type.createRule().serialize();
-                    data.putDefault(key.getId(), defaultValue);
-
-                    for (ServerLevel level : levels) {
-                        String levelName = level.dimension().location().getPath();
-
-                        String value = level.getGameRules().getRule(key).serialize();
-                        data.put(key.getId(), levelName, value);
-                    }
-                }
-            });
-
-            return data;
+            return null;
         }
-
+        
         @Override
-        protected PackRepository getPackRepository() {
-            return this.server.getPackRepository();
+        public Collection<DataPackInfo> pollDataPacks() {
+            return null;
         }
     }
 
@@ -183,53 +126,18 @@ public abstract class ForgeWorldInfoProvider implements WorldInfoProvider {
 
         @Override
         public ChunksResult<ForgeChunkInfo> pollChunks() {
-/*
-            ClientLevel level = this.client.level;
-            if (level == null) {
-                return null;
-            }
-
             ChunksResult<ForgeChunkInfo> data = new ChunksResult<>();
-
-            TransientEntitySectionManager<Entity> entityManager = level.entityStorage;
-            EntitySectionStorage<Entity> cache = entityManager.sectionStorage;
-
-            List<ForgeChunkInfo> list = getChunksFromCache(cache);
-            data.put(level.dimension().location().getPath(), list);
-
- */
             return data;
         }
-
+        
         @Override
         public GameRulesResult pollGameRules() {
-            ClientLevel level = this.client.level;
-            if (level == null) {
-                return null;
-            }
-
-            GameRulesResult data = new GameRulesResult();
-
-            String levelName = level.dimension().location().getPath();
-            GameRules levelRules = level.getGameRules();
-
-            GameRules.visitGameRuleTypes(new GameRules.GameRuleTypeVisitor() {
-                @Override
-                public <T extends GameRules.Value<T>> void visit(GameRules.Key<T> key, GameRules.Type<T> type) {
-                    String defaultValue = type.createRule().serialize();
-                    data.putDefault(key.getId(), defaultValue);
-
-                    String value = levelRules.getRule(key).serialize();
-                    data.put(key.getId(), levelName, value);
-                }
-            });
-
-            return data;
+            return null;
         }
-
+        
         @Override
-        protected PackRepository getPackRepository() {
-            return this.client.getResourcePackRepository();
+        public Collection<DataPackInfo> pollDataPacks() {
+            return null;
         }
     }
 
