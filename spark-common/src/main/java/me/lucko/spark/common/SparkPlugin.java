@@ -62,6 +62,8 @@ public interface SparkPlugin extends Logger {
      */
     Path getPluginDirectory();
 
+    Path getReportDirectory();
+
     /**
      * Gets the name used for the plugin command.
      *

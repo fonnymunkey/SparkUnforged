@@ -66,11 +66,9 @@ import me.lucko.spark.common.util.log.SparkStaticLogger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -332,15 +330,10 @@ public class SparkPlatform {
         return this.enabled.get();
     }
 
-    public Path resolveSaveFile(String prefix, String extension) {
-        Path pluginFolder = Paths.get(this.plugin.getPluginDirectory() + File.separator + "data");
-        try {
-            Files.createDirectories(pluginFolder);
-        } catch (IOException e) {
-            // ignore
-        }
-
-        return pluginFolder.resolve(prefix + "-" + DATE_TIME_FORMATTER.format(LocalDateTime.now()) + "." + extension);
+    public Path resolveSaveFile(String prefix, String extension) throws IOException {
+        Path directory = this.plugin.getReportDirectory();
+        Files.createDirectories(directory);
+        return directory.resolve(prefix + "-" + DATE_TIME_FORMATTER.format(LocalDateTime.now()) + "." + extension);
     }
 
     private List<Command> getAvailableCommands(CommandSender sender) {

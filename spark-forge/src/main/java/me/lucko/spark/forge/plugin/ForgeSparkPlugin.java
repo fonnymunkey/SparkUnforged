@@ -39,6 +39,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -79,6 +80,11 @@ public abstract class ForgeSparkPlugin implements SparkPlugin {
     @Override
     public Path getPluginDirectory() {
         return ForgeSparkMod.getConfigDirectory();
+    }
+
+    @Override
+    public Path getReportDirectory() {
+        return Paths.get("dumps", "spark");
     }
 
     @Override

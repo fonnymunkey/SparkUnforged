@@ -457,8 +457,8 @@ public class SamplerModule implements CommandModule {
         }
 
         if (saveToFile) {
-            Path file = platform.resolveSaveFile("profile", "sparkprofile");
             try {
+                Path file = platform.resolveSaveFile("profile", "sparkprofile");
                 Files.write(file, output.toByteArray());
 
                 resp.broadcastPrefixed(text("Profiler stopped & save complete!", GOLD));
@@ -483,16 +483,15 @@ public class SamplerModule implements CommandModule {
      */
     public static void handleManualSaveFile(SparkPlatform platform, Sampler sampler, Sampler.ExportProps exportProps, String prefix) {
         SparkSamplerProtos.SamplerData output = sampler.toProto(platform, exportProps);
-        Path file = platform.resolveSaveFile(prefix, "sparkprofile");
         try {
+            Path file = platform.resolveSaveFile(prefix, "sparkprofile");
             Files.write(file, output.toByteArray());
             platform.getPlugin().log(Level.INFO, "Loading Profiler data has been saved to: " + file);
             platform.getPlugin().log(Level.INFO, "You can view the file using the web app @ " + platform.getViewerUrl());
 
             platform.getActivityLog().addToLog(Activity.fileActivityManual(new CommandSender.Data("LoadingProfiler", null), System.currentTimeMillis(), "Loading", file.toString()));
         } catch (IOException e) {
-            platform.getPlugin().log(Level.WARNING, "Loading Profiler has encountered an error while saving data: " + prefix);
-            e.printStackTrace();
+            platform.getPlugin().log(Level.WARNING, "Loading Profiler has encountered an error while saving data: " + prefix, e);
         }
     }
 

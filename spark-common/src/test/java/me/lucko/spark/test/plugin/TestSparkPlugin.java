@@ -82,6 +82,11 @@ public class TestSparkPlugin implements SparkPlugin, AutoCloseable {
     }
 
     @Override
+    public Path getReportDirectory() {
+        return this.directory.resolve("reports");
+    }
+
+    @Override
     public String getCommandName() {
         return "spark";
     }
