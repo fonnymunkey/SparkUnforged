@@ -74,7 +74,7 @@ public class ForgeLoadingSamplerModule {
         int interval = config.getOrSaveInteger(memAlloc ? OPTION_ALLOC_INTERVAL : OPTION_INTERVAL, mode.defaultInterval());
         boolean useAsync = config.getOrSaveString(OPTION_ENGINE, "async").equals("async");
         boolean ignoreSleeping = config.getOrSaveBoolean(OPTION_IGNORE_SLEEPING, true);
-        config.getOrSaveBoolean(OPTION_IGNORE_NATIVE, false);
+        boolean ignoreNative = config.getOrSaveBoolean(OPTION_IGNORE_NATIVE, false);
 
         Sampler sampler;
         try {
@@ -83,6 +83,7 @@ public class ForgeLoadingSamplerModule {
                     .samplingInterval(interval > 0 ? interval : mode.defaultInterval())
                     .forceJavaSampler(!memAlloc && !useAsync)
                     .ignoreSleeping(!memAlloc && ignoreSleeping)
+                    .ignoreNative(ignoreNative)
                     .threadGrouper(ThreadGrouper.parseConfigSetting(config.getOrSaveString(OPTION_THREAD_GROUPER, "by-pool")))
                     .threadDumper(config.getOrSaveBoolean(OPTION_THREAD_DUMPER, false) ? ThreadDumper.ALL : plugin.getDefaultThreadDumper())
                     .start(platform);

@@ -40,6 +40,7 @@ public class SamplerBuilder {
     private SamplerMode mode = SamplerMode.EXECUTION;
     private double samplingInterval = -1;
     private boolean ignoreSleeping = false;
+    private boolean ignoreNative = false;
     private boolean forceJavaSampler = false;
     private boolean allocLiveOnly = false;
     private long autoEndTime = -1;
@@ -97,6 +98,11 @@ public class SamplerBuilder {
         return this;
     }
 
+    public SamplerBuilder ignoreNative(boolean ignoreNative) {
+        this.ignoreNative = ignoreNative;
+        return this;
+    }
+
     public SamplerBuilder forceJavaSampler(boolean forceJavaSampler) {
         this.forceJavaSampler = forceJavaSampler;
         return this;
@@ -139,7 +145,7 @@ public class SamplerBuilder {
                 this.samplingInterval
         );
 
-        SamplerSettings settings = new SamplerSettings(interval, this.threadDumper, this.threadGrouper.get(), this.autoEndTime, this.background, this.ignoreSleeping);
+        SamplerSettings settings = new SamplerSettings(interval, this.threadDumper, this.threadGrouper.get(), this.autoEndTime, this.background, this.ignoreSleeping, this.ignoreNative);
 
         Sampler sampler;
         if (canUseAsyncProfiler) {

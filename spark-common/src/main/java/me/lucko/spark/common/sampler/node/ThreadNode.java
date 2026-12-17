@@ -76,13 +76,18 @@ public final class ThreadNode extends AbstractNode {
         AbstractNode node = this;
         T previousElement = null;
 
-        for (int offset = 0; offset < Math.min(MAX_STACK_DEPTH, stack.length); offset++) {
-            T element = stack[(stack.length - 1) - offset];
+        int depth = 0;
+        for (int i = stack.length - 1; i >= 0 && depth < MAX_STACK_DEPTH; i--) {
+            T element = stack[i];
+            StackTraceNode.Description description = describer.describe(element, previousElement);
+            if (description == null) {
+                continue;
+            }
 
-            node = node.resolveChild(describer.describe(element, previousElement));
+            node = node.resolveChild(description);
             node.getTimeAccumulator(window).add(time);
-
             previousElement = element;
+            depth++;
         }
     }
 

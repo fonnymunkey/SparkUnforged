@@ -452,7 +452,7 @@ public class JfrReader implements Closeable {
             long sig = getVarlong();
             int modifiers = getVarint();
             int hidden = getVarint();
-            methods.put(id, new MethodRef(cls, name, sig));
+            methods.put(id, new MethodRef(cls, name, sig, modifiers));
         }
         stackFrames.preallocate(count); // spark - preallocate frames size
     }
@@ -740,11 +740,13 @@ public class JfrReader implements Closeable {
         public final long cls;
         public final long name;
         public final long sig;
+        public final int modifiers;
 
-        public MethodRef(long cls, long name, long sig) {
+        public MethodRef(long cls, long name, long sig, int modifiers) {
             this.cls = cls;
             this.name = name;
             this.sig = sig;
+            this.modifiers = modifiers;
         }
     }
 

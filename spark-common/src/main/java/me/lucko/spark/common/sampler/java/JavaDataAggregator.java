@@ -20,7 +20,7 @@
 
 package me.lucko.spark.common.sampler.java;
 
-import me.lucko.spark.common.sampler.ThreadGrouper;
+import me.lucko.spark.common.sampler.SamplerSettings;
 import me.lucko.spark.common.sampler.aggregator.AbstractDataAggregator;
 import me.lucko.spark.common.sampler.aggregator.DataAggregator;
 import me.lucko.spark.common.sampler.node.StackTraceNode;
@@ -48,10 +48,13 @@ public abstract class JavaDataAggregator extends AbstractDataAggregator {
     /** The interval to wait between sampling, in microseconds */
     protected final int interval;
 
-    public JavaDataAggregator(ExecutorService workerPool, ThreadGrouper threadGrouper, int interval, boolean ignoreSleeping) {
-        super(threadGrouper, ignoreSleeping);
+    private final StackTraceNode.Describer<StackTraceElement> describer;
+
+    public JavaDataAggregator(ExecutorService workerPool, SamplerSettings settings) {
+        super(settings.threadGrouper(), settings.ignoreSleeping());
         this.workerPool = workerPool;
-        this.interval = interval;
+        this.interval = settings.interval();
+        this.describer = settings.ignoreNative() ? STACK_TRACE_DESCRIBER.excluding(StackTraceElement::isNativeMethod) : STACK_TRACE_DESCRIBER;
     }
 
     /**
@@ -69,7 +72,7 @@ public abstract class JavaDataAggregator extends AbstractDataAggregator {
 
         try {
             ThreadNode node = getNode(this.threadGrouper.getGroup(threadInfo.getThreadId(), threadInfo.getThreadName()));
-            node.log(STACK_TRACE_DESCRIBER, threadInfo.getStackTrace(), this.interval, window);
+            node.log(this.describer, threadInfo.getStackTrace(), this.interval, window);
         } catch (Exception e) {
             e.printStackTrace();
         }

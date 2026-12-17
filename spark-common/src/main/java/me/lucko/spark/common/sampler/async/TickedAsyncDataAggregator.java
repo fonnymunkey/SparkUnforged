@@ -20,7 +20,7 @@
 
 package me.lucko.spark.common.sampler.async;
 
-import me.lucko.spark.common.sampler.ThreadGrouper;
+import me.lucko.spark.common.sampler.SamplerSettings;
 import me.lucko.spark.common.tick.TickReporter;
 import me.lucko.spark.proto.SparkSamplerProtos;
 
@@ -36,8 +36,8 @@ public class TickedAsyncDataAggregator extends AsyncDataAggregator {
 
     private final ExceedingTicksFilter filter;
 
-    protected TickedAsyncDataAggregator(ThreadGrouper threadGrouper, boolean ignoreSleeping, TickReporter tickReporter, int tickLengthThreshold) {
-        super(threadGrouper, ignoreSleeping);
+    protected TickedAsyncDataAggregator(SamplerSettings settings, TickReporter tickReporter, int tickLengthThreshold) {
+        super(settings);
         this.tickLengthThreshold = TimeUnit.MILLISECONDS.toMicros(tickLengthThreshold);
         this.filter = new ExceedingTicksFilter(tickLengthThreshold);
         tickReporter.addCallback(this.filter);
