@@ -36,9 +36,7 @@ import me.lucko.spark.common.tick.TickHook;
 import me.lucko.spark.common.util.SparkThreadFactory;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerData;
 
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntPredicate;
 import java.util.logging.Level;
@@ -67,10 +65,7 @@ public class AsyncSampler extends AbstractSampler {
     private AsyncProfilerJob currentJob;
 
     /** The executor used for scheduling and management */
-    private ScheduledExecutorService scheduler;
-
-    /** The task to send statistics to the viewer socket */
-    private ScheduledFuture<?> socketStatisticsTask;
+    private final ScheduledThreadPoolExecutor scheduler;
 
     public AsyncSampler(SparkPlatform platform, SamplerSettings settings, SampleCollector<?> collector) {
         this(platform, settings, collector, new AsyncDataAggregator(settings), false);
@@ -86,12 +81,13 @@ public class AsyncSampler extends AbstractSampler {
         this.dataAggregator = dataAggregator;
         this.forceNanoTime = forceNanoTime;
         this.profilerAccess = AsyncProfilerAccess.getInstance(platform);
-        this.scheduler = Executors.newSingleThreadScheduledExecutor(
+        this.scheduler = new ScheduledThreadPoolExecutor(1,
                 new ThreadFactoryBuilder()
                         .setNameFormat("spark-async-sampler-worker-thread")
                         .setUncaughtExceptionHandler(SparkThreadFactory.EXCEPTION_HANDLER)
                         .build()
         );
+        this.scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
     }
 
     /**
@@ -181,14 +177,11 @@ public class AsyncSampler extends AbstractSampler {
         }
 
         long delay = this.autoEndTime - System.currentTimeMillis();
-        if (delay <= 0) {
-            return;
-        }
-
         this.scheduler.schedule(() -> {
             try {
-                stop(false);
-                this.future.complete(this);
+                if (stopIfActive(false)) {
+                    this.future.complete(this);
+                }
             } catch (Exception e) {
                 this.future.completeExceptionally(e);
             }
@@ -200,28 +193,31 @@ public class AsyncSampler extends AbstractSampler {
      */
     @Override
     public void stop(boolean cancelled) {
-        super.stop(cancelled);
+        stopIfActive(cancelled);
+    }
 
+    private boolean stopIfActive(boolean cancelled) {
         synchronized (this.currentJobMutex) {
-            this.currentJob.stop();
-            if (!cancelled) {
-                this.windowStatisticsCollector.measureNow(this.currentJob.getWindow());
-                this.currentJob.aggregate(this.dataAggregator);
-            } else {
-                this.currentJob.deleteOutputFile();
+            AsyncProfilerJob job = this.currentJob;
+            if (job == null) {
+                return false;
             }
             this.currentJob = null;
-        }
-
-        if (this.socketStatisticsTask != null) {
-            this.socketStatisticsTask.cancel(false);
-        }
-
-        if (this.scheduler != null) {
             this.scheduler.shutdown();
-            this.scheduler = null;
+            try {
+                super.stop(cancelled);
+                job.stop();
+                if (cancelled) {
+                    job.deleteOutputFile();
+                } else {
+                    this.windowStatisticsCollector.measureNow(job.getWindow());
+                    job.aggregate(this.dataAggregator);
+                }
+                return true;
+            } finally {
+                this.dataAggregator.close();
+            }
         }
-        this.dataAggregator.close();
     }
 
     //TODO:Fix sockets
