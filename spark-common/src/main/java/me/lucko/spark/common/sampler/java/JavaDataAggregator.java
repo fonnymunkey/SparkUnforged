@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Abstract {@link DataAggregator} for the {@link JavaSampler}.
  */
-public abstract class JavaDataAggregator extends AbstractDataAggregator {
+public abstract class JavaDataAggregator extends AbstractDataAggregator<StackTraceElement> {
 
     /** A describer for java.lang.StackTraceElement */
     private static final StackTraceNode.Describer<StackTraceElement> STACK_TRACE_DESCRIBER = (element, parent) -> {
@@ -48,13 +48,10 @@ public abstract class JavaDataAggregator extends AbstractDataAggregator {
     /** The interval to wait between sampling, in microseconds */
     protected final int interval;
 
-    private final StackTraceNode.Describer<StackTraceElement> describer;
-
     public JavaDataAggregator(ExecutorService workerPool, SamplerSettings settings) {
-        super(settings.threadGrouper(), settings.ignoreSleeping());
+        super(settings, STACK_TRACE_DESCRIBER, StackTraceElement::isNativeMethod);
         this.workerPool = workerPool;
         this.interval = settings.interval();
-        this.describer = settings.ignoreNative() ? STACK_TRACE_DESCRIBER.excluding(StackTraceElement::isNativeMethod) : STACK_TRACE_DESCRIBER;
     }
 
     /**
@@ -71,8 +68,7 @@ public abstract class JavaDataAggregator extends AbstractDataAggregator {
         }
 
         try {
-            ThreadNode node = getNode(this.threadGrouper.getGroup(threadInfo.getThreadId(), threadInfo.getThreadName()));
-            node.log(this.describer, threadInfo.getStackTrace(), this.interval, window);
+            logStack(threadInfo.getThreadId(), threadInfo.getThreadName(), threadInfo.getStackTrace(), this.interval, window);
         } catch (Exception e) {
             e.printStackTrace();
         }

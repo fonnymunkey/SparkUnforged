@@ -66,18 +66,14 @@ public final class ThreadNode extends AbstractNode {
      * @param window the window
      * @param <T> the stack trace element type
      */
-    public <T> void log(StackTraceNode.Describer<T> describer, T[] stack, long time, int window) {
-        if (stack.length == 0) {
-            return;
-        }
-
+    public <T> void log(StackTraceNode.Describer<T> describer, T[] stack, int root, long time, int window) {
         getTimeAccumulator(window).add(time);
 
         AbstractNode node = this;
         T previousElement = null;
 
         int depth = 0;
-        for (int i = stack.length - 1; i >= 0 && depth < MAX_STACK_DEPTH; i--) {
+        for (int i = root; i >= 0 && depth < MAX_STACK_DEPTH; i--) {
             T element = stack[i];
             StackTraceNode.Description description = describer.describe(element, previousElement);
             if (description == null) {

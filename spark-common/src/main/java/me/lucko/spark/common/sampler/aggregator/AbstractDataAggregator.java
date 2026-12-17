@@ -20,7 +20,9 @@
 
 package me.lucko.spark.common.sampler.aggregator;
 
+import me.lucko.spark.common.sampler.SamplerSettings;
 import me.lucko.spark.common.sampler.ThreadGrouper;
+import me.lucko.spark.common.sampler.node.StackTraceNode;
 import me.lucko.spark.common.sampler.node.ThreadNode;
 
 import java.util.ArrayList;
@@ -28,11 +30,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 
 /**
  * Abstract implementation of {@link DataAggregator}.
  */
-public abstract class AbstractDataAggregator implements DataAggregator {
+public abstract class AbstractDataAggregator<T> implements DataAggregator {
 
     /** A map of root stack nodes for each thread with sampling data */
     protected final Map<String, ThreadNode> threadData = new ConcurrentHashMap<>();
@@ -43,12 +46,32 @@ public abstract class AbstractDataAggregator implements DataAggregator {
     /** If sleeping threads should be ignored */
     protected final boolean ignoreSleeping;
 
-    protected AbstractDataAggregator(ThreadGrouper threadGrouper, boolean ignoreSleeping) {
-        this.threadGrouper = threadGrouper;
-        this.ignoreSleeping = ignoreSleeping;
+    private final StackTraceNode.Describer<T> describer;
+    private final Predicate<T> nativeFrame;
+
+    protected AbstractDataAggregator(SamplerSettings settings, StackTraceNode.Describer<T> describer, Predicate<T> nativeFrame) {
+        this.threadGrouper = settings.threadGrouper();
+        this.ignoreSleeping = settings.ignoreSleeping();
+        this.nativeFrame = settings.ignoreNative() ? nativeFrame : null;
+        this.describer = settings.ignoreNative() ? describer.excluding(nativeFrame) : describer;
     }
 
-    protected ThreadNode getNode(String group) {
+    protected void logStack(long threadId, String threadName, T[] stack, long value, int window) {
+        int root = stack.length - 1;
+        if (this.nativeFrame != null) {
+            while (root >= 0 && this.nativeFrame.test(stack[root])) {
+                root--;
+            }
+        }
+        if (root < 0) {
+            return;
+        }
+
+        ThreadNode node = getNode(this.threadGrouper.getGroup(threadId, threadName));
+        node.log(this.describer, stack, root, value, window);
+    }
+
+    private ThreadNode getNode(String group) {
         ThreadNode node = this.threadData.get(group); // fast path
         if (node != null) {
             return node;
