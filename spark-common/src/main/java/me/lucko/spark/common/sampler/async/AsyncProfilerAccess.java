@@ -70,11 +70,16 @@ public class AsyncProfilerAccess {
 
         try {
             profiler = load(platform);
-            if (isEventSupported(profiler, ProfilingEvent.ALLOC, false)) {
-                allocationProfilingEvent = ProfilingEvent.ALLOC;
+            for (String line : profiler.execute("list").split("\\r?\\n")) {
+                String event = line.trim();
+                if (Events.WALL.equals(event)) {
+                    profilingEvent = ProfilingEvent.WALL;
+                } else if (Events.ALLOC.equals(event)) {
+                    allocationProfilingEvent = ProfilingEvent.ALLOC;
+                }
             }
-            if (isEventSupported(profiler, ProfilingEvent.WALL, true)) {
-                profilingEvent = ProfilingEvent.WALL;
+            if (profilingEvent == null) {
+                throw new IllegalStateException("'wall' event is not supported");
             }
         } catch (Exception e) {
             profiler = null;
@@ -171,28 +176,6 @@ public class AsyncProfilerAccess {
         } catch (UnsatisfiedLinkError e) {
             throw new NativeLoadingException(e);
         }
-    }
-
-    /**
-     * Checks the {@code profiler} to ensure the CPU event is supported.
-     *
-     * @param profiler the profiler instance
-     * @return if the event is supported
-     */
-    private static boolean isEventSupported(AsyncProfiler profiler, ProfilingEvent event, boolean throwException) {
-        try {
-            String resp = profiler.execute("check,event=" + event).trim();
-            if (resp.equalsIgnoreCase("ok")) {
-                return true;
-            } else if (throwException) {
-                throw new IllegalArgumentException(resp);
-            }
-        } catch (Exception e) {
-            if (throwException) {
-                throw new RuntimeException("Event " + event + " is not supported", e);
-            }
-        }
-        return false;
     }
 
     public enum ProfilingEvent {
