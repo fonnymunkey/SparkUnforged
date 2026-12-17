@@ -254,7 +254,7 @@ public class SamplerModule implements CommandModule {
         Sampler sampler;
         try {
             sampler = builder.start(platform);
-        } catch (UnsupportedOperationException e) {
+        } catch (UnsupportedOperationException | IllegalStateException e) {
             resp.replyPrefixed(text(e.getMessage(), RED));
             return;
         }

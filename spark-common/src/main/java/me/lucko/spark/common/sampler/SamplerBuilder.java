@@ -112,6 +112,10 @@ public class SamplerBuilder {
             throw new IllegalArgumentException("samplingInterval = " + this.samplingInterval);
         }
 
+        if (this.mode == SamplerMode.ALLOCATION && this.forceJavaSampler) {
+            throw new UnsupportedOperationException("Allocation profiling requires async-profiler. Remove --force-java-sampler.");
+        }
+
         AsyncProfilerAccess asyncProfiler = AsyncProfilerAccess.getInstance(platform);
 
         boolean onlyTicksOverMode = this.ticksOver != -1 && this.tickHook != null;

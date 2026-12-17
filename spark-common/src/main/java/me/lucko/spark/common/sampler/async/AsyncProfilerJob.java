@@ -27,6 +27,7 @@ import me.lucko.spark.common.sampler.async.jfr.JfrReader;
 import one.profiler.AsyncProfiler;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -105,7 +106,7 @@ public class AsyncProfilerJob {
         try {
             return this.profiler.execute(String.join(",", command));
         } catch (IOException e) {
-            throw new RuntimeException("Exception whilst executing profiler command", e);
+            throw new UncheckedIOException("Exception whilst executing profiler command", e);
         }
     }
 
@@ -133,13 +134,14 @@ public class AsyncProfilerJob {
      */
     public void start() {
         checkActive();
+        boolean started = false;
 
         try {
             // create a new temporary output file
             try {
                 this.outputFile = this.platform.getTemporaryFiles().create("spark-", "-profile-data.jfr.tmp");
             } catch (IOException e) {
-                throw new RuntimeException("Unable to create temporary output file", e);
+                throw new UncheckedIOException("Unable to create temporary output file", e);
             }
 
             // construct a command to send to async-profiler
@@ -162,8 +164,9 @@ public class AsyncProfilerJob {
             String resp = execute(command.build()).trim();
 
             if (!resp.equalsIgnoreCase("profiling started")) {
-                throw new RuntimeException("Unexpected response: " + resp);
+                throw new IllegalStateException("Unexpected response: " + resp);
             }
+            started = true;
 
             // append threads to be profiled, if necessary
             if (this.threadDumper instanceof ThreadDumper.Specific) {
@@ -175,12 +178,17 @@ public class AsyncProfilerJob {
 
         } catch (Exception e) {
             try {
-                this.profiler.stop();
-            } catch (Exception e2) {
-                // ignore
+                if (started) {
+                    this.profiler.stop();
+                }
+            } catch (IllegalStateException stopFailure) {
+                e.addSuppressed(stopFailure);
+            } finally {
+                close();
+                if (this.outputFile != null) {
+                    deleteOutputFile();
+                }
             }
-            close();
-
             throw e;
         }
     }
@@ -236,7 +244,7 @@ public class AsyncProfilerJob {
     }
 
     private <E extends JfrReader.Event> void readSegments(JfrReader reader, SampleCollector<E> collector, AsyncDataAggregator dataAggregator) throws IOException {
-        List<E> samples = reader.readAllEvents(collector.eventClass());
+        List<? extends E> samples = reader.readAllEvents(collector.eventClass());
         for (E sample : samples) {
             String threadName = reader.threads.get((long) sample.tid);
             if (threadName == null) {

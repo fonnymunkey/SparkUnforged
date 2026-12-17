@@ -233,13 +233,13 @@ public class JfrReader implements Closeable {
     }
 
     private LiveObject readLiveObject() {
-        long time = getVarlong();
+        getVarlong();
         int tid = getVarint();
         int stackTraceId = getVarint();
         int classId = getVarint();
         long allocationSize = getVarlong();
-        long allocatimeTime = getVarlong();
-        return new LiveObject(time, tid, stackTraceId, classId, allocationSize, allocatimeTime);
+        long allocationTime = getVarlong();
+        return new LiveObject(allocationTime, tid, stackTraceId, classId, allocationSize);
     }
 
     private ContendedLock readContendedLock(boolean hasTimeout) {
@@ -940,16 +940,14 @@ public class JfrReader implements Closeable {
         }
     }
 
-    static class LiveObject extends Event {
+    public static class LiveObject extends Event {
         public final int classId;
         public final long allocationSize;
-        public final long allocationTime;
 
-        public LiveObject(long time, int tid, int stackTraceId, int classId, long allocationSize, long allocationTime) {
-            super(time, tid, stackTraceId);
+        public LiveObject(long allocationTime, int tid, int stackTraceId, int classId, long allocationSize) {
+            super(allocationTime, tid, stackTraceId);
             this.classId = classId;
             this.allocationSize = allocationSize;
-            this.allocationTime = allocationTime;
         }
 
         @Override

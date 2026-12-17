@@ -24,22 +24,21 @@ import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.SparkPlugin;
 import me.lucko.spark.common.command.modules.SamplerModule;
 import me.lucko.spark.common.command.sender.CommandSender;
-import me.lucko.spark.common.sampler.*;
-import me.lucko.spark.common.sampler.async.AsyncProfilerAccess;
-import me.lucko.spark.common.sampler.async.AsyncSampler;
-import me.lucko.spark.common.sampler.async.SampleCollector;
-import me.lucko.spark.common.sampler.java.JavaSampler;
+import me.lucko.spark.common.sampler.Sampler;
+import me.lucko.spark.common.sampler.SamplerBuilder;
+import me.lucko.spark.common.sampler.SamplerMode;
+import me.lucko.spark.common.sampler.ThreadDumper;
+import me.lucko.spark.common.sampler.ThreadGrouper;
 import me.lucko.spark.common.sampler.java.MergeStrategy;
 import me.lucko.spark.common.sampler.source.ClassSourceLookup;
-import me.lucko.spark.common.util.MethodDisambiguator;
+import me.lucko.spark.common.util.config.Configuration;
 import me.lucko.spark.forge.mixin.StateEnum;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import net.minecraftforge.fml.relauncher.Side;
 
+import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.function.Supplier;
 import java.util.logging.Level;
 
 public class ForgeLoadingSamplerModule {
@@ -64,80 +63,41 @@ public class ForgeLoadingSamplerModule {
      * @param state FMLState of sampler
      */
     public static void startForState(SparkPlugin plugin, SparkPlatform platform, StateEnum state) {
-        if(!activeSamplers.containsKey(state)) {
-            boolean allowAsync = AsyncProfilerAccess.getInstance(platform).checkSupported(platform);
-
-            boolean profAsync = platform.getConfiguration().getOrSaveString(OPTION_ENGINE, allowAsync ? "async" : "java").equals("async");
-            if(profAsync && !allowAsync) {
-                platform.getConfiguration().setString(OPTION_ENGINE, "java");
-                platform.getConfiguration().save();
-                profAsync = false;
-                plugin.log(Level.INFO, "Loading Profiler is set to async sampling, but async is not supported, setting to java sampling");
-            }
-            boolean memAlloc = platform.getConfiguration().getOrSaveBoolean(OPTION_ALLOC, false);
-            if(memAlloc && !allowAsync) {
-                platform.getConfiguration().setBoolean(OPTION_ALLOC, false);
-                platform.getConfiguration().save();
-                memAlloc = false;
-                plugin.log(Level.INFO, "Loading Profiler is set to memAlloc, but async is not supported, setting to java sampling");
-            }
-            boolean ignoreSleeping = platform.getConfiguration().getOrSaveBoolean(OPTION_IGNORE_SLEEPING, true);
-            boolean ignoreNative = platform.getConfiguration().getOrSaveBoolean(OPTION_IGNORE_NATIVE, false);
-
-            SamplerMode mode = memAlloc ? SamplerMode.ALLOCATION : SamplerMode.EXECUTION;
-
-            Supplier<ThreadGrouper> threadGrouper = ThreadGrouper.parseConfigSetting(platform.getConfiguration().getOrSaveString(OPTION_THREAD_GROUPER, "by-pool"));
-            ThreadDumper threadDumper = ThreadDumper.parseConfigSetting(platform.getConfiguration().getOrSaveBoolean(OPTION_THREAD_DUMPER, false) ? "all" : "default");
-            if(threadDumper == null) threadDumper = plugin.getDefaultThreadDumper();
-
-            int interval = platform.getConfiguration().getOrSaveInteger(mode == SamplerMode.ALLOCATION ? OPTION_ALLOC_INTERVAL : OPTION_INTERVAL, mode.defaultInterval());
-            if(interval <= 0) interval = mode.defaultInterval();
-            interval = (int)(mode == SamplerMode.EXECUTION ? interval * 1000d : interval);
-
-            SamplerSettings settings = new SamplerSettings(interval, threadDumper, threadGrouper.get(), -1, false, false);
-            Sampler sampler;
-            try {
-                if(mode == SamplerMode.ALLOCATION) {
-                    sampler = new AsyncSampler(
-                            platform,
-                            settings,
-                            new SampleCollector.Allocation(interval, false));
-                }
-                else if(profAsync) {
-                    sampler = new AsyncSampler(
-                            platform,
-                            settings,
-                            new SampleCollector.Execution(interval)
-                    );
-                }
-                else {
-                    sampler = new JavaSampler(
-                            platform,
-                            settings,
-                            null,
-                            -1
-                    );
-                }
-            }
-            catch(Exception e) {
-                plugin.log(Level.WARNING, "Loading Profiler has encountered an exception while attempting to start sampling state: " + state.getValue());
-                e.printStackTrace();
-                return;
-            }
-            activeSamplers.put(state, sampler);
-            plugin.log(Level.INFO, "Loading Profiler has started sampling for loading stage: " + state.getValue());
-            sampler.start();
-
-            CompletableFuture<Sampler> future = sampler.getFuture();
-
-            future.whenCompleteAsync((s, throwable) -> {
-                if(throwable != null) {
-                    plugin.log(Level.WARNING,"Loading Profiler sampler failed unexpectedly for state: " + state.getValue());
-                    throwable.printStackTrace();
-                }
-            });
+        if (activeSamplers.containsKey(state)) {
+            plugin.log(Level.WARNING, "Loading Profiler attempted to start a duplicate sampler for state: " + state.getValue());
+            return;
         }
-        else plugin.log(Level.WARNING, "Loading Profiler attempted to start a duplicate sampler for state: " + state.getValue());
+
+        Configuration config = platform.getConfiguration();
+        boolean memAlloc = config.getOrSaveBoolean(OPTION_ALLOC, false);
+        SamplerMode mode = memAlloc ? SamplerMode.ALLOCATION : SamplerMode.EXECUTION;
+        int interval = config.getOrSaveInteger(memAlloc ? OPTION_ALLOC_INTERVAL : OPTION_INTERVAL, mode.defaultInterval());
+        boolean useAsync = config.getOrSaveString(OPTION_ENGINE, "async").equals("async");
+        boolean ignoreSleeping = config.getOrSaveBoolean(OPTION_IGNORE_SLEEPING, true);
+        config.getOrSaveBoolean(OPTION_IGNORE_NATIVE, false);
+
+        Sampler sampler;
+        try {
+            sampler = new SamplerBuilder()
+                    .mode(mode)
+                    .samplingInterval(interval > 0 ? interval : mode.defaultInterval())
+                    .forceJavaSampler(!memAlloc && !useAsync)
+                    .ignoreSleeping(!memAlloc && ignoreSleeping)
+                    .threadGrouper(ThreadGrouper.parseConfigSetting(config.getOrSaveString(OPTION_THREAD_GROUPER, "by-pool")))
+                    .threadDumper(config.getOrSaveBoolean(OPTION_THREAD_DUMPER, false) ? ThreadDumper.ALL : plugin.getDefaultThreadDumper())
+                    .start(platform);
+        } catch (UnsupportedOperationException | IllegalStateException | IllegalArgumentException | UncheckedIOException e) {
+            plugin.log(Level.WARNING, "Skipping " + mode + " profiling for loading stage " + state.getValue() + ": " + e.getMessage());
+            return;
+        }
+
+        activeSamplers.put(state, sampler);
+        plugin.log(Level.INFO, "Loading Profiler has started sampling for loading stage: " + state.getValue());
+        sampler.getFuture().whenCompleteAsync((s, throwable) -> {
+            if (throwable != null) {
+                plugin.log(Level.WARNING, "Loading Profiler sampler failed unexpectedly for state: " + state.getValue(), throwable);
+            }
+        });
     }
 
     /**

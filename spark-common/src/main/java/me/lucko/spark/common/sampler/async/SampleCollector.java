@@ -26,6 +26,7 @@ import me.lucko.spark.common.sampler.async.AsyncProfilerAccess.ProfilingEvent;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader.AllocationSample;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader.Event;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader.ExecutionSample;
+import me.lucko.spark.common.sampler.async.jfr.JfrReader.LiveObject;
 
 import java.util.Collection;
 import java.util.Objects;
@@ -50,7 +51,7 @@ public interface SampleCollector<E extends Event> {
      *
      * @return the event class
      */
-    Class<E> eventClass();
+    Class<? extends E> eventClass();
 
     /**
      * Gets the measurements for a given event
@@ -107,7 +108,7 @@ public interface SampleCollector<E extends Event> {
     /**
      * Sample collector for allocation (memory) profiles.
      */
-    final class Allocation implements SampleCollector<AllocationSample> {
+    final class Allocation implements SampleCollector<Event> {
         private final int intervalBytes;
         private final boolean liveOnly;
 
@@ -135,12 +136,12 @@ public interface SampleCollector<E extends Event> {
         }
 
         @Override
-        public Class<AllocationSample> eventClass() {
-            return AllocationSample.class;
+        public Class<? extends Event> eventClass() {
+            return this.liveOnly ? LiveObject.class : AllocationSample.class;
         }
 
         @Override
-        public long measure(AllocationSample event) {
+        public long measure(Event event) {
             return event.value();
         }
 
