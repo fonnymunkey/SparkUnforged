@@ -64,6 +64,10 @@ public class PlatformStatisticsProvider {
         OperatingSystemInfo osInfo = OperatingSystemInfo.poll();
 
         String vmArgs = String.join(" ", runtimeBean.getInputArguments());
+        String vendorVersion = System.getProperty("java.vendor.version");
+        if (vendorVersion == null || vendorVersion.isEmpty()) {
+            vendorVersion = System.getProperty("java.runtime.version", "unknown");
+        }
 
         SystemStatistics.Builder builder = SystemStatistics.newBuilder()
                 .setCpu(SystemStatistics.Cpu.newBuilder()
@@ -108,7 +112,7 @@ public class PlatformStatisticsProvider {
                 .setJava(SystemStatistics.Java.newBuilder()
                         .setVendor(System.getProperty("java.vendor", "unknown"))
                         .setVersion(System.getProperty("java.version", "unknown"))
-                        .setVendorVersion(System.getProperty("java.vendor.version", "unknown"))
+                        .setVendorVersion(vendorVersion)
                         .setVmArgs(VmArgRedactor.replace(vmArgs))
                         .build()
                 )
