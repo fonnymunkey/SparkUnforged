@@ -107,21 +107,26 @@ public class AsyncSampler extends AbstractSampler {
         AsyncProfilerJob job = this.profilerAccess.startNewProfilerJob();
         job.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
         job.start();
-        this.windowStatisticsCollector.recordWindowStartTime(window);
         this.currentJob = job;
-
-        // rotate the sampler job to put data into a new window
-        if (supportsLiveViewer()) {
-            this.scheduler.scheduleAtFixedRate(
-                    this::rotateProfilerJob,
-                    ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
-                    ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
-                    TimeUnit.SECONDS
-            );
+        try {
+            if (this.dataAggregator instanceof TickedAsyncDataAggregator) {
+                ((TickedAsyncDataAggregator) this.dataAggregator).start();
+            }
+            this.windowStatisticsCollector.recordWindowStartTime(window);
+            if (supportsLiveViewer()) {
+                this.scheduler.scheduleAtFixedRate(
+                        this::rotateProfilerJob,
+                        ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
+                        ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
+                        TimeUnit.SECONDS
+                );
+            }
+            recordInitialGcStats();
+            scheduleTimeout();
+        } catch (RuntimeException e) {
+            stopIfActive(true);
+            throw e;
         }
-
-        recordInitialGcStats();
-        scheduleTimeout();
     }
 
     private void rotateProfilerJob() {
