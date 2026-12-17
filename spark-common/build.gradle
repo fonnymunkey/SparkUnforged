@@ -10,6 +10,9 @@ license {
 }
 
 def protobufVersion = '4.37.0'
+def adventureVersion = '4.26.1'
+def minecraftGson = 'com.google.code.gson:gson:2.8.0'
+def minecraftGuava = 'com.google.guava:guava:21.0'
 
 dependencies {
     api project(':spark-api')
@@ -23,39 +26,36 @@ dependencies {
         exclude(module: 'slf4j-api')
     }
 
-    api('net.kyori:adventure-api:4.17.0') {
+    api("net.kyori:adventure-api:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'checker-qual')
         exclude(module: 'annotations')
     }
-    api('net.kyori:adventure-text-serializer-gson:4.17.0') {
+    api("net.kyori:adventure-text-serializer-gson:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'adventure-api')
         exclude(module: 'gson')
     }
-    api('net.kyori:adventure-text-serializer-legacy:4.17.0') {
+    api("net.kyori:adventure-text-serializer-legacy:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'adventure-api')
     }
-    implementation('net.kyori:adventure-text-feature-pagination:4.0.0-SNAPSHOT') {
+    implementation('net.kyori:adventure-text-feature-pagination:4.0.0-lucko-20260813.200026-1') {
         exclude(module: 'adventure-api')
     }
-    compileOnly 'com.google.code.gson:gson:2.7'
-    compileOnly 'com.google.guava:guava:19.0'
+    compileOnly minecraftGson
+    compileOnly minecraftGuava
     compileOnly 'org.checkerframework:checker-qual:3.44.0'
 
-    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.0-M2'
-    testImplementation 'org.junit.jupiter:junit-jupiter-engine:5.11.0-M2'
-    testImplementation 'org.junit.jupiter:junit-jupiter-params:5.11.0-M2'
-    // testImplementation "org.testcontainers:junit-jupiter:1.19.8"
-    // testImplementation 'org.mockito:mockito-core:5.12.0'
-    // testImplementation 'org.mockito:mockito-junit-jupiter:5.12.0'
+    testImplementation platform('org.junit:junit-bom:5.14.5')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
-    testImplementation 'com.google.code.gson:gson:2.7'
-    testImplementation 'com.google.guava:guava:19.0'
+    testImplementation minecraftGson
+    testImplementation minecraftGuava
     testImplementation 'org.checkerframework:checker-qual:3.44.0'
 
-    testImplementation('net.kyori:adventure-text-serializer-ansi:4.17.0') {
+    testImplementation("net.kyori:adventure-text-serializer-ansi:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'adventure-api')
     }
