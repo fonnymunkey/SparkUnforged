@@ -53,8 +53,7 @@ public class ForgeLoadingSparkPlugin extends ForgeSparkPlugin {
 
     @Override
     public ThreadDumper getDefaultThreadDumper() {
-        return ThreadDumper.ALL;
-        //return new ThreadDumper.Specific(Thread.currentThread());
+        return new ThreadDumper.Specific(Thread.currentThread());
     }
 
     @Override

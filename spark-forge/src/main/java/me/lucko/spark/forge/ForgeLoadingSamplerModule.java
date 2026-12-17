@@ -20,6 +20,7 @@
 
 package me.lucko.spark.forge;
 
+import com.google.common.collect.ImmutableSet;
 import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.SparkPlugin;
 import me.lucko.spark.common.command.modules.SamplerModule;
@@ -40,6 +41,7 @@ import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.logging.Level;
+import java.util.regex.Pattern;
 
 public class ForgeLoadingSamplerModule {
 
@@ -54,6 +56,16 @@ public class ForgeLoadingSamplerModule {
 
     //Realistically there shouldn't be any more than 2 running at one time
     private static final Map<StateEnum, Sampler> activeSamplers = new HashMap<>();
+
+    private static ThreadDumper getThreadDumper(SparkPlugin plugin, Configuration config, StateEnum state) {
+        if (config.getOrSaveBoolean(OPTION_THREAD_DUMPER, false)) {
+            return ThreadDumper.ALL;
+        }
+        if ((state == StateEnum.GAME_LOAD || state == StateEnum.COREMOD) && FMLLaunchHandler.side() == Side.SERVER) {
+            return new ThreadDumper.Regex(ImmutableSet.of(Pattern.quote(Thread.currentThread().getName()), "Server thread"));
+        }
+        return plugin.getDefaultThreadDumper();
+    }
 
     /**
      * Attempts to start a new sampler based on the given FMLState
@@ -85,7 +97,7 @@ public class ForgeLoadingSamplerModule {
                     .ignoreSleeping(!memAlloc && ignoreSleeping)
                     .ignoreNative(ignoreNative)
                     .threadGrouper(ThreadGrouper.parseConfigSetting(config.getOrSaveString(OPTION_THREAD_GROUPER, "by-pool")))
-                    .threadDumper(config.getOrSaveBoolean(OPTION_THREAD_DUMPER, false) ? ThreadDumper.ALL : plugin.getDefaultThreadDumper())
+                    .threadDumper(getThreadDumper(plugin, config, state))
                     .start(platform);
         } catch (UnsupportedOperationException | IllegalStateException | IllegalArgumentException | UncheckedIOException e) {
             plugin.log(Level.WARNING, "Skipping " + mode + " profiling for loading stage " + state.getValue() + ": " + e.getMessage());
