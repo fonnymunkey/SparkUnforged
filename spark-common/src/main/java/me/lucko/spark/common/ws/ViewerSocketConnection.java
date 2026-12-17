@@ -27,7 +27,7 @@ package me.lucko.spark.common.ws;
 import com.google.protobuf.ByteString;
 import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.util.SparkThreadFactory;
-import me.lucko.spark.proto.SparkSamplerProtos.SocketChannelInfo;
+import me.lucko.spark.proto.SparkProtos.SocketChannelInfo;
 import me.lucko.spark.proto.SparkWebSocketProtos.PacketWrapper;
 import me.lucko.spark.proto.SparkWebSocketProtos.RawPacket;
 import org.java_websocket.client.WebSocketClient;

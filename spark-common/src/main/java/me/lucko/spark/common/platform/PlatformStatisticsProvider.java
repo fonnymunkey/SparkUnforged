@@ -27,6 +27,7 @@ import me.lucko.spark.common.monitor.cpu.CpuInfo;
 import me.lucko.spark.common.monitor.cpu.CpuMonitor;
 import me.lucko.spark.common.monitor.disk.DiskUsage;
 import me.lucko.spark.common.monitor.memory.GarbageCollectorStatistics;
+import me.lucko.spark.common.monitor.memory.MemoryAllocationInfo;
 import me.lucko.spark.common.monitor.memory.MemoryInfo;
 import me.lucko.spark.common.monitor.net.NetworkInterfaceAverages;
 import me.lucko.spark.common.monitor.net.NetworkMonitor;
@@ -35,6 +36,7 @@ import me.lucko.spark.common.monitor.ping.PingStatistics;
 import me.lucko.spark.common.monitor.tick.TickStatistics;
 import me.lucko.spark.common.platform.world.AsyncWorldInfoProvider;
 import me.lucko.spark.common.platform.world.WorldStatisticsProvider;
+import me.lucko.spark.common.util.RollingAverage;
 import me.lucko.spark.proto.SparkProtos;
 import me.lucko.spark.proto.SparkProtos.PlatformStatistics;
 import me.lucko.spark.proto.SparkProtos.SystemStatistics;
@@ -157,6 +159,15 @@ public class PlatformStatisticsProvider {
                 .setHeap(memoryUsageProto(ManagementFactory.getMemoryMXBean().getHeapMemoryUsage()))
                 .setNonHeap(memoryUsageProto(ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage()));
 
+        MemoryAllocationInfo allocation = this.platform.getMetrics().getAllocationInfo();
+        synchronized (allocation) {
+            if (allocation.bytesPerSecond1Min().getSamples() != 0) {
+                memory.setAllocBpsLast1M(rollingAvgProto(allocation.bytesPerSecond1Min()))
+                        .setAllocBpsLast5M(rollingAvgProto(allocation.bytesPerSecond5Min()))
+                        .setAllocBpsLast15M(rollingAvgProto(allocation.bytesPerSecond15Min()));
+            }
+        }
+
         List<MemoryPoolMXBean> memoryPoolMXBeans = ManagementFactory.getMemoryPoolMXBeans();
         for (MemoryPoolMXBean memoryPool : memoryPoolMXBeans) {
             if (memoryPool.getType() != MemoryType.HEAP) {
@@ -260,6 +271,9 @@ public class PlatformStatisticsProvider {
     }
 
     public static SparkProtos.RollingAverageValues rollingAvgProto(DoubleAverageInfo info) {
+        if (info instanceof RollingAverage) {
+            info = ((RollingAverage) info).snapshot();
+        }
         return SparkProtos.RollingAverageValues.newBuilder()
                 .setMean(info.mean())
                 .setMax(info.max())
@@ -269,8 +283,8 @@ public class PlatformStatisticsProvider {
                 .build();
     }
 
-    public static PlatformStatistics.Memory.MemoryUsage memoryUsageProto(MemoryUsage usage) {
-        return PlatformStatistics.Memory.MemoryUsage.newBuilder()
+    public static SparkProtos.MemoryUsage memoryUsageProto(MemoryUsage usage) {
+        return SparkProtos.MemoryUsage.newBuilder()
                 .setUsed(usage.getUsed())
                 .setCommitted(usage.getCommitted())
                 .setInit(usage.getInit())

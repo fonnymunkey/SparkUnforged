@@ -27,6 +27,7 @@ import me.lucko.spark.common.platform.serverconfig.ServerConfigProvider;
 import me.lucko.spark.common.sampler.source.SourceMetadata;
 import me.lucko.spark.proto.SparkHeapProtos.HeapMetadata;
 import me.lucko.spark.proto.SparkProtos.HealthMetadata;
+import me.lucko.spark.proto.SparkProtos.Metrics;
 import me.lucko.spark.proto.SparkProtos.PlatformMetadata;
 import me.lucko.spark.proto.SparkProtos.PlatformStatistics;
 import me.lucko.spark.proto.SparkProtos.SystemStatistics;
@@ -84,23 +85,25 @@ public class SparkMetadata {
             platform.getPlugin().log(Level.WARNING, "Failed to gather extra platform metadata", e);
         }
 
-        return new SparkMetadata(creator, platformMetadata, platformStatistics, systemStatistics, generatedTime, serverConfigurations, sources, extraPlatformMetadata);
+        return new SparkMetadata(creator, platformMetadata, platformStatistics, systemStatistics, platform.getMetrics().exportProto(), generatedTime, serverConfigurations, sources, extraPlatformMetadata);
     }
 
     private final CommandSender.Data creator;
     private final PlatformMetadata platformMetadata;
     private final PlatformStatistics platformStatistics;
     private final SystemStatistics systemStatistics;
+    private final Metrics metrics;
     private final long generatedTime;
     private final Map<String, String> serverConfigurations;
     private final Collection<SourceMetadata> sources;
     private final Map<String, String> extraPlatformMetadata;
 
-    public SparkMetadata(CommandSender.Data creator, PlatformMetadata platformMetadata, PlatformStatistics platformStatistics, SystemStatistics systemStatistics, long generatedTime, Map<String, String> serverConfigurations, Collection<SourceMetadata> sources, Map<String, String> extraPlatformMetadata) {
+    public SparkMetadata(CommandSender.Data creator, PlatformMetadata platformMetadata, PlatformStatistics platformStatistics, SystemStatistics systemStatistics, Metrics metrics, long generatedTime, Map<String, String> serverConfigurations, Collection<SourceMetadata> sources, Map<String, String> extraPlatformMetadata) {
         this.creator = creator;
         this.platformMetadata = platformMetadata;
         this.platformStatistics = platformStatistics;
         this.systemStatistics = systemStatistics;
+        this.metrics = metrics;
         this.generatedTime = generatedTime;
         this.serverConfigurations = serverConfigurations;
         this.sources = sources;
@@ -113,6 +116,7 @@ public class SparkMetadata {
         if (this.platformMetadata != null) builder.setPlatformMetadata(this.platformMetadata);
         if (this.platformStatistics != null) builder.setPlatformStatistics(this.platformStatistics);
         if (this.systemStatistics != null) builder.setSystemStatistics(this.systemStatistics);
+        builder.setMetrics(this.metrics);
         builder.setGeneratedTime(this.generatedTime);
         if (this.serverConfigurations != null) builder.putAllServerConfigurations(this.serverConfigurations);
         if (this.sources != null) {
@@ -129,6 +133,7 @@ public class SparkMetadata {
         if (this.platformMetadata != null) builder.setPlatformMetadata(this.platformMetadata);
         if (this.platformStatistics != null) builder.setPlatformStatistics(this.platformStatistics);
         if (this.systemStatistics != null) builder.setSystemStatistics(this.systemStatistics);
+        builder.setMetrics(this.metrics);
         builder.setEndTime(this.generatedTime);
         if (this.serverConfigurations != null) builder.putAllServerConfigurations(this.serverConfigurations);
         if (this.sources != null) {
@@ -145,6 +150,7 @@ public class SparkMetadata {
         if (this.platformMetadata != null) builder.setPlatformMetadata(this.platformMetadata);
         if (this.platformStatistics != null) builder.setPlatformStatistics(this.platformStatistics);
         if (this.systemStatistics != null) builder.setSystemStatistics(this.systemStatistics);
+        builder.setMetrics(this.metrics);
         builder.setGeneratedTime(this.generatedTime);
         if (this.serverConfigurations != null) builder.putAllServerConfigurations(this.serverConfigurations);
         if (this.sources != null) {

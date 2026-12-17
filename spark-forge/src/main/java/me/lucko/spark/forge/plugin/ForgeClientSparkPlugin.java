@@ -24,6 +24,7 @@
 
 package me.lucko.spark.forge.plugin;
 
+import me.lucko.spark.common.command.modules.HealthModule;
 import me.lucko.spark.common.platform.PlatformInfo;
 import me.lucko.spark.common.platform.world.WorldInfoProvider;
 import me.lucko.spark.common.sampler.ThreadDumper;
@@ -40,11 +41,14 @@ import me.lucko.spark.forge.mixin.MinecraftAccessorMixin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.command.ICommand;
 import net.minecraft.command.ICommandSender;
+import net.minecraft.network.NetworkManager;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.client.ClientCommandHandler;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
+import net.minecraftforge.fml.common.network.FMLNetworkEvent;
 
 import java.util.Collections;
 import java.util.List;
@@ -61,6 +65,8 @@ public class ForgeClientSparkPlugin extends ForgeSparkPlugin implements ICommand
 
     private final Minecraft minecraft;
     private final ThreadDumper gameThreadDumper;
+    private volatile NetworkManager connection;
+    private HealthModule health;
 
     @Override
     public ThreadDumper getDefaultThreadDumper() {
@@ -73,16 +79,51 @@ public class ForgeClientSparkPlugin extends ForgeSparkPlugin implements ICommand
         this.gameThreadDumper = new ThreadDumper.Specific(((MinecraftAccessorMixin)minecraft).getThread());
     }
 
-    @Override
-    public void enable() {
-        super.enable();
+    @SubscribeEvent
+    public synchronized void onConnect(FMLNetworkEvent.ClientConnectedToServerEvent event) {
+        setConnection(event.getManager());
+    }
+
+    @SubscribeEvent
+    public synchronized void onDisconnect(FMLNetworkEvent.ClientDisconnectionFromServerEvent event) {
+        if (this.connection == event.getManager()) {
+            setConnection(null);
+        }
+    }
+
+    private void setConnection(NetworkManager connection) {
+        if (this.health != null) {
+            this.health.stopDashboards();
+            this.health = null;
+        }
+        this.platform.getMetrics().resetWorld(connection != null);
+        this.connection = connection;
+    }
+
+    private final class ClientCommandSender extends ForgeCommandSender implements HealthModule.DashboardSender {
+        private final NetworkManager session = ForgeClientSparkPlugin.this.connection;
+
+        private ClientCommandSender(ICommandSender sender) {
+            super(sender, ForgeClientSparkPlugin.this);
+        }
+
+        @Override
+        public boolean bindDashboards(HealthModule module) {
+            synchronized (ForgeClientSparkPlugin.this) {
+                if (this.session == null || this.session != connection) {
+                    return false;
+                }
+                health = module;
+                return true;
+            }
+        }
     }
 
     @Override
     public void execute(MinecraftServer server, ICommandSender sender, String[] args) {
         String[] proc = processArgs(args, false);
 
-        this.platform.executeCommand(new ForgeCommandSender(sender, this), proc);
+        this.platform.executeCommand(new ClientCommandSender(sender), proc);
     }
 
     @Override
@@ -99,7 +140,8 @@ public class ForgeClientSparkPlugin extends ForgeSparkPlugin implements ICommand
 
     @Override
     public Stream<ForgeCommandSender> getCommandSenders() {
-        return Stream.of(new ForgeCommandSender(this.minecraft.player, this));
+        ICommandSender player = this.minecraft.player;
+        return player == null ? Stream.empty() : Stream.of(new ClientCommandSender(player));
     }
 
     @Override

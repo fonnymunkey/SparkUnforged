@@ -197,9 +197,10 @@ public abstract class AbstractSampler implements Sampler {
 
             SparkProtos.PlatformStatistics platform = this.platform.getStatisticsProvider().getPlatformStatistics(getInitialGcStats(), false);
             SparkProtos.SystemStatistics system = this.platform.getStatisticsProvider().getSystemStatistics();
+            SparkProtos.Metrics metrics = this.platform.getMetrics().exportProto();
 
             for (ViewerSocket viewerSocket : this.viewerSockets) {
-                viewerSocket.sendUpdatedStatistics(platform, system);
+                viewerSocket.sendUpdatedStatistics(platform, system, metrics);
             }
         } catch (Exception e) {
             this.platform.getPlugin().log(Level.WARNING, "Exception occurred while sending statistics to viewer", e);

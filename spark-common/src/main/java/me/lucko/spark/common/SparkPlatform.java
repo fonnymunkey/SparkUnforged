@@ -42,6 +42,7 @@ import me.lucko.spark.common.command.modules.TickMonitoringModule;
 import me.lucko.spark.common.command.sender.CommandSender;
 import me.lucko.spark.common.command.tabcomplete.CompletionSupplier;
 import me.lucko.spark.common.command.tabcomplete.TabCompleter;
+import me.lucko.spark.common.monitor.Metrics;
 import me.lucko.spark.common.monitor.cpu.CpuMonitor;
 import me.lucko.spark.common.monitor.memory.GarbageCollectorStatistics;
 import me.lucko.spark.common.monitor.net.NetworkMonitor;
@@ -116,6 +117,7 @@ public class SparkPlatform {
     private final TickStatistics tickStatistics;
     private final PingStatistics pingStatistics;
     private final PlatformStatisticsProvider statisticsProvider;
+    private final Metrics metrics;
     private Map<String, GarbageCollectorStatistics> startupGcStatistics = ImmutableMap.of();
     private long serverNormalOperationStartTime;
     private final AtomicBoolean enabled = new AtomicBoolean(false);
@@ -176,6 +178,7 @@ public class SparkPlatform {
         this.pingStatistics = pingProvider != null ? new PingStatistics(pingProvider) : null;
 
         this.statisticsProvider = new PlatformStatisticsProvider(this);
+        this.metrics = new Metrics(this);
     }
 
     public void enable() {
@@ -191,11 +194,9 @@ public class SparkPlatform {
             this.tickReporter.addCallback((TickReporter.Callback) this.tickStatistics);
             this.tickReporter.start();
         }
-        if (this.pingStatistics != null) {
-            this.pingStatistics.start();
-        }
         CpuMonitor.ensureMonitoring();
         NetworkMonitor.ensureMonitoring();
+        this.metrics.start();
 
         // poll startup GC statistics after plugins & the world have loaded
         this.plugin.executeAsync(() -> {
@@ -217,9 +218,7 @@ public class SparkPlatform {
         if (this.tickReporter != null) {
             this.tickReporter.close();
         }
-        if (this.pingStatistics != null) {
-            this.pingStatistics.close();
-        }
+        this.metrics.close();
 
         for (CommandModule module : this.commandModules) {
             module.close();
@@ -286,6 +285,10 @@ public class SparkPlatform {
 
     public TickReporter getTickReporter() {
         return this.tickReporter;
+    }
+
+    public Metrics getMetrics() {
+        return this.metrics;
     }
 
     public PlatformStatisticsProvider getStatisticsProvider() {
