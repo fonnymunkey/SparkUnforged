@@ -28,6 +28,7 @@ import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.command.sender.CommandSender;
 import me.lucko.spark.common.sampler.java.MergeStrategy;
 import me.lucko.spark.common.sampler.source.ClassSourceLookup;
+import me.lucko.spark.common.ws.ViewerSocket;
 import me.lucko.spark.proto.SparkProtos;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerData;
 import me.lucko.spark.proto.SparkSamplerProtos.SocketChannelInfo;
@@ -50,26 +51,13 @@ public interface Sampler {
      */
     void stop(boolean cancelled);
 
-    //TODO:Fix sockets
-    /**
-     * Attaches a viewer socket to this sampler.
-     *
-     * @param socket the socket
-     */
-    /*
+    default boolean supportsLiveViewer() {
+        return true;
+    }
+
     void attachSocket(ViewerSocket socket);
 
-     */
-
-    //TODO:Fix sockets
-    /**
-     * Gets the sockets attached to this sampler.
-     *
-     * @return the attached sockets
-     */
-    /*
-    Collection<ViewerSocket> getAttachedSockets();
-     */
+    boolean trustViewer(String id);
 
     /**
      * Gets the time when the sampler started (unix timestamp in millis)

@@ -23,236 +23,141 @@
  */
 
 package me.lucko.spark.common.ws;
-//TODO:Fix sockets
-/*
-import com.google.protobuf.ByteString;
-import me.lucko.bytesocks.client.BytesocksClient;
+
 import me.lucko.spark.common.SparkPlatform;
-import me.lucko.spark.common.sampler.AbstractSampler;
 import me.lucko.spark.common.sampler.Sampler;
 import me.lucko.spark.common.sampler.window.ProfilingWindowUtils;
 import me.lucko.spark.common.util.MediaTypes;
 import me.lucko.spark.proto.SparkProtos;
 import me.lucko.spark.proto.SparkSamplerProtos;
-import me.lucko.spark.proto.SparkWebSocketProtos.ClientConnect;
-import me.lucko.spark.proto.SparkWebSocketProtos.ClientPing;
 import me.lucko.spark.proto.SparkWebSocketProtos.PacketWrapper;
 import me.lucko.spark.proto.SparkWebSocketProtos.ServerConnectResponse;
 import me.lucko.spark.proto.SparkWebSocketProtos.ServerPong;
 import me.lucko.spark.proto.SparkWebSocketProtos.ServerUpdateSamplerData;
 import me.lucko.spark.proto.SparkWebSocketProtos.ServerUpdateStatistics;
 
+import java.io.IOException;
 import java.security.PublicKey;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
-**
- * Represents a connection with the spark viewer.
- *
-public class ViewerSocket implements ViewerSocketConnection.Listener, AutoCloseable {
+public final class ViewerSocket implements AutoCloseable {
+    public static final int STATISTICS_INTERVAL_SECONDS = 10;
 
-    ** Allow 60 seconds for the first client to connect *
-    private static final long SOCKET_INITIAL_TIMEOUT = TimeUnit.SECONDS.toMillis(60);
-
-    ** Once established, expect a ping at least once every 30 seconds *
-    private static final long SOCKET_ESTABLISHED_TIMEOUT = TimeUnit.SECONDS.toMillis(30);
-
-    ** The spark platform *
     private final SparkPlatform platform;
-    ** The export props to use when exporting the sampler data *
     private final Sampler.ExportProps exportProps;
-    ** The underlying connection *
-    private final ViewerSocketConnection socket;
+    private final ViewerSocketConnection connection;
+    private final Map<String, PublicKey> pendingKeys = new HashMap<>();
+    private final long opened;
+    private volatile long lastPing;
+    private volatile String lastPayloadId;
+    private volatile boolean closed;
 
-    private boolean closed = false;
-    private final long socketOpenTime = System.currentTimeMillis();
-    private long lastPing = 0;
-    private String lastPayloadId = null;
-
-    public ViewerSocket(SparkPlatform platform, BytesocksClient client, Sampler.ExportProps exportProps) throws Exception {
+    public ViewerSocket(SparkPlatform platform, Sampler.ExportProps exportProps) throws Exception {
         this.platform = platform;
-        this.exportProps = exportProps;
-        this.socket = new ViewerSocketConnection(platform, client, this);
-    }
-
-    private void log(String message) {
-        this.platform.getPlugin().log(Level.INFO, "[Viewer - " + this.socket.getChannelId() + "] " + message);
-    }
-
-    **
-     * Gets the initial payload to send to the viewer.
-     *
-     * @return the payload
-     *
-    public SparkSamplerProtos.SocketChannelInfo getPayload() {
-        return SparkSamplerProtos.SocketChannelInfo.newBuilder()
-                .setChannelId(this.socket.getChannelId())
-                .setPublicKey(ByteString.copyFrom(this.platform.getTrustedKeyStore().getLocalPublicKey().getEncoded()))
-                .build();
+        this.connection = new ViewerSocketConnection(platform, this::onPacket);
+        this.connection.open();
+        this.exportProps = exportProps.channelInfo(this.connection.getChannelInfo());
+        this.opened = System.nanoTime();
     }
 
     public boolean isOpen() {
-        return !this.closed && this.socket.isOpen();
+        return !this.closed && this.connection.isOpen();
     }
 
-    **
-     * Called each time the sampler rotates to a new window.
-     *
-     * @param sampler the sampler
-     *
-    public void processWindowRotate(AbstractSampler sampler) {
-        if (this.closed) {
-            return;
-        }
-
-        long time = System.currentTimeMillis();
-        if ((time - this.socketOpenTime) > SOCKET_INITIAL_TIMEOUT && (time - this.lastPing) > SOCKET_ESTABLISHED_TIMEOUT) {
-            log("No clients have pinged for 30s, closing socket");
+    public void checkTimeout() {
+        long now = System.nanoTime();
+        long ping = this.lastPing;
+        if (ping == 0 ? now - this.opened > TimeUnit.MINUTES.toNanos(1) : now - ping > TimeUnit.SECONDS.toNanos(30)) {
             close();
-            return;
-        }
-
-        // no clients connected yet!
-        if (this.lastPing == 0) {
-            return;
-        }
-
-        try {
-            SparkSamplerProtos.SamplerData samplerData = sampler.toProto(this.platform, this.exportProps);
-            String key = this.platform.getBytebinClient().postContent(samplerData, MediaTypes.SPARK_SAMPLER_MEDIA_TYPE, "live").key();
-            sendUpdatedSamplerData(key);
-        } catch (Exception e) {
-            this.platform.getPlugin().log(Level.WARNING, "Error whilst sending updated sampler data to the socket", e);
         }
     }
 
-    **
-     * Called when the sampler stops.
-     *
-     * @param sampler the sampler
-     *
-    public void processSamplerStopped(AbstractSampler sampler) {
+    public String upload(Sampler sampler) throws IOException {
+        SparkSamplerProtos.SamplerData data = sampler.toProto(this.platform, this.exportProps);
+        return this.platform.getBytebinClient().postContent(data, MediaTypes.SPARK_SAMPLER_MEDIA_TYPE, "live").key();
+    }
+
+    public void processWindowRotate(Sampler sampler) {
+        if (this.lastPing == 0 || !isOpen()) {
+            return;
+        }
+        try {
+            this.lastPayloadId = upload(sampler);
+            this.connection.send(PacketWrapper.newBuilder().setServerUpdateSampler(
+                    ServerUpdateSamplerData.newBuilder().setPayloadId(this.lastPayloadId)));
+        } catch (Exception e) {
+            this.platform.getPlugin().log(Level.WARNING, "Unable to update the live profile", e);
+        }
+    }
+
+    public void sendUpdatedStatistics(SparkProtos.PlatformStatistics platform, SparkProtos.SystemStatistics system) {
+        if (this.lastPing != 0 && isOpen()) {
+            this.connection.send(PacketWrapper.newBuilder().setServerUpdateStatistics(
+                    ServerUpdateStatistics.newBuilder().setPlatform(platform).setSystem(system)));
+        }
+    }
+
+    private synchronized void onPacket(PacketWrapper packet, PublicKey key) {
         if (this.closed) {
             return;
         }
-
-        close();
-    }
-
-    @Override
-    public void close() {
-        this.socket.sendPacket(builder -> builder.setServerPong(ServerPong.newBuilder()
-                .setOk(false)
-                .build()
-        ));
-        this.socket.close();
-        this.closed = true;
-    }
-
-    @Override
-    public boolean isKeyTrusted(PublicKey publicKey) {
-        return this.platform.getTrustedKeyStore().isKeyTrusted(publicKey);
-    }
-
-    **
-     * Sends a message to the socket to say that the given client is now trusted.
-     *
-     * @param clientId the client id
-     *
-    public void sendClientTrustedMessage(String clientId) {
-        this.socket.sendPacket(builder -> builder.setServerConnectResponse(ServerConnectResponse.newBuilder()
-                .setClientId(clientId)
-                .setState(ServerConnectResponse.State.ACCEPTED)
-                .build()
-        ));
-    }
-
-    **
-     * Sends a message to the socket to indicate that updated sampler data is available
-     *
-     * @param payloadId the payload id of the updated data
-     *
-    public void sendUpdatedSamplerData(String payloadId) {
-        this.socket.sendPacket(builder -> builder.setServerUpdateSampler(ServerUpdateSamplerData.newBuilder()
-                .setPayloadId(payloadId)
-                .build()
-        ));
-        this.lastPayloadId = payloadId;
-    }
-
-    **
-     * Sends a message to the socket with updated statistics
-     *
-     * @param platform the platform statistics
-     * @param system the system statistics
-     *
-    public void sendUpdatedStatistics(SparkProtos.PlatformStatistics platform, SparkProtos.SystemStatistics system) {
-        this.socket.sendPacket(builder -> builder.setServerUpdateStatistics(ServerUpdateStatistics.newBuilder()
-                .setPlatform(platform)
-                .setSystem(system)
-                .build()
-        ));
-    }
-
-    @Override
-    public void onPacket(PacketWrapper packet, boolean verified, PublicKey publicKey) throws Exception {
         switch (packet.getPacketCase()) {
             case CLIENT_PING:
-                onClientPing(packet.getClientPing(), publicKey);
+                this.lastPing = System.nanoTime();
+                this.connection.send(PacketWrapper.newBuilder().setServerPong(
+                        ServerPong.newBuilder().setOk(true).setData(packet.getClientPing().getData())));
                 break;
             case CLIENT_CONNECT:
-                onClientConnect(packet.getClientConnect(), verified, publicKey);
+                String id = packet.getClientConnect().getClientId();
+                if (id.isEmpty() || id.length() > 64) {
+                    return;
+                }
+                this.lastPing = System.nanoTime();
+                if (this.platform.getTrustedKeyStore().isTrusted(key)) {
+                    respond(id, ServerConnectResponse.State.ACCEPTED);
+                } else if (this.pendingKeys.size() < 64 && key.equals(this.pendingKeys.computeIfAbsent(id, k -> key))) {
+                    respond(id, ServerConnectResponse.State.UNTRUSTED);
+                } else {
+                    respond(id, ServerConnectResponse.State.REJECTED);
+                }
                 break;
             default:
-                throw new IllegalArgumentException("Unexpected packet: " + packet.getPacketCase());
+                break;
         }
     }
 
-    private void onClientPing(ClientPing packet, PublicKey publicKey) {
-        this.lastPing = System.currentTimeMillis();
-        this.socket.sendPacket(builder -> builder.setServerPong(ServerPong.newBuilder()
-                .setOk(!this.closed)
-                .setData(packet.getData())
-                .build()
-        ));
+    public synchronized boolean trust(String id) {
+        PublicKey key = this.pendingKeys.remove(id);
+        if (key == null || !isOpen()) {
+            return false;
+        }
+        this.platform.getTrustedKeyStore().trust(key);
+        respond(id, ServerConnectResponse.State.ACCEPTED);
+        return true;
     }
 
-    private void onClientConnect(ClientConnect packet, boolean verified, PublicKey publicKey) {
-        if (publicKey == null) {
-            throw new IllegalStateException("Missing public key");
-        }
-
-        this.lastPing = System.currentTimeMillis();
-
-        String clientId = packet.getClientId();
-        log("Client connected: clientId=" + clientId + ", keyhash=" + hashPublicKey(publicKey) + ", desc=" + packet.getDescription());
-
-        ServerConnectResponse.Builder resp = ServerConnectResponse.newBuilder()
-                .setClientId(clientId)
+    private void respond(String id, ServerConnectResponse.State state) {
+        ServerConnectResponse.Builder response = ServerConnectResponse.newBuilder()
+                .setClientId(id)
+                .setState(state)
                 .setSettings(ServerConnectResponse.Settings.newBuilder()
                         .setSamplerInterval(ProfilingWindowUtils.WINDOW_SIZE_SECONDS)
-                        .setStatisticsInterval(10)
-                        .build()
-                );
-
+                        .setStatisticsInterval(STATISTICS_INTERVAL_SECONDS));
         if (this.lastPayloadId != null) {
-            resp.setLastPayloadId(this.lastPayloadId);
+            response.setLastPayloadId(this.lastPayloadId);
         }
-
-        if (this.closed) {
-            resp.setState(ServerConnectResponse.State.REJECTED);
-        } else if (verified) {
-            resp.setState(ServerConnectResponse.State.ACCEPTED);
-        } else {
-            resp.setState(ServerConnectResponse.State.UNTRUSTED);
-            this.platform.getTrustedKeyStore().addPendingKey(clientId, publicKey);
-        }
-
-        this.socket.sendPacket(builder -> builder.setServerConnectResponse(resp.build()));
+        this.connection.send(PacketWrapper.newBuilder().setServerConnectResponse(response));
     }
 
-    private static String hashPublicKey(PublicKey publicKey) {
-        return publicKey == null ? "null" : Integer.toHexString(publicKey.hashCode());
+    @Override
+    public synchronized void close() {
+        if (!this.closed) {
+            this.closed = true;
+            this.connection.send(PacketWrapper.newBuilder().setServerPong(ServerPong.newBuilder().setOk(false)));
+            this.connection.close();
+        }
     }
 }
-*/

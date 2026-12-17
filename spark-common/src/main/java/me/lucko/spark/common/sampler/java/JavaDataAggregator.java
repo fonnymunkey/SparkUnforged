@@ -27,9 +27,11 @@ import me.lucko.spark.common.sampler.node.StackTraceNode;
 import me.lucko.spark.common.sampler.node.ThreadNode;
 
 import java.lang.management.ThreadInfo;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.StampedLock;
+import java.util.function.IntPredicate;
 
 /**
  * Abstract {@link DataAggregator} for the {@link JavaSampler}.
@@ -47,6 +49,8 @@ public abstract class JavaDataAggregator extends AbstractDataAggregator<StackTra
 
     /** The interval to wait between sampling, in microseconds */
     protected final int interval;
+
+    private final StampedLock snapshotLock = new StampedLock();
 
     public JavaDataAggregator(ExecutorService workerPool, SamplerSettings settings) {
         super(settings, STACK_TRACE_DESCRIBER, StackTraceElement::isNativeMethod);
@@ -67,24 +71,49 @@ public abstract class JavaDataAggregator extends AbstractDataAggregator<StackTra
             return;
         }
 
+        long stamp = this.snapshotLock.readLock();
         try {
             logStack(threadInfo.getThreadId(), threadInfo.getThreadName(), threadInfo.getStackTrace(), this.interval, window);
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            this.snapshotLock.unlockRead(stamp);
         }
     }
 
     @Override
-    public List<ThreadNode> exportData() {
-        // wait for all pending data to be inserted
-        this.workerPool.shutdown();
+    public void pruneData(IntPredicate timeWindowPredicate) {
+        long stamp = this.snapshotLock.writeLock();
         try {
-            this.workerPool.awaitTermination(15, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            e.printStackTrace();
+            super.pruneData(timeWindowPredicate);
+        } finally {
+            this.snapshotLock.unlockWrite(stamp);
+        }
+    }
+
+    protected boolean isComplete() {
+        return this.workerPool.isTerminated();
+    }
+
+    @Override
+    public List<ThreadNode> exportData() {
+        if (isComplete()) {
+            return super.exportData();
         }
 
-        return super.exportData();
+        long stamp = this.snapshotLock.writeLock();
+        try {
+            List<ThreadNode> data = new ArrayList<>(this.threadData.size());
+            for (ThreadNode node : this.threadData.values()) {
+                ThreadNode copy = new ThreadNode(node.getThreadGroup());
+                copy.merge(node);
+                copy.setThreadLabel(this.threadGrouper.getLabel(node.getThreadGroup()));
+                data.add(copy);
+            }
+            return data;
+        } finally {
+            this.snapshotLock.unlockWrite(stamp);
+        }
     }
 
     static boolean isSleeping(ThreadInfo thread) {

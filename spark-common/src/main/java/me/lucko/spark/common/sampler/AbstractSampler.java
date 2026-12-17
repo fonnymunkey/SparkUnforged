@@ -39,6 +39,7 @@ import me.lucko.spark.common.sampler.source.ClassSourceLookup;
 import me.lucko.spark.common.sampler.window.ProtoTimeEncoder;
 import me.lucko.spark.common.sampler.window.WindowStatisticsCollector;
 import me.lucko.spark.common.util.classfinder.ClassFinder;
+import me.lucko.spark.common.ws.ViewerSocket;
 import me.lucko.spark.proto.SparkProtos;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerData;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerMetadata;
@@ -47,8 +48,13 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.logging.Level;
 
 /**
  * Base implementation class for {@link Sampler}s.
@@ -83,7 +89,9 @@ public abstract class AbstractSampler implements Sampler {
     protected Map<String, GarbageCollectorStatistics> initialGcStats;
 
     /** A set of viewer sockets linked to the sampler */
-    //protected List<ViewerSocket> viewerSockets = new CopyOnWriteArrayList<>();
+    private final List<ViewerSocket> viewerSockets = new CopyOnWriteArrayList<>();
+    private ScheduledFuture<?> socketStatisticsTask;
+    private boolean stopped;
 
     protected AbstractSampler(SparkPlatform platform, SamplerSettings settings) {
         this.platform = platform;
@@ -136,44 +144,55 @@ public abstract class AbstractSampler implements Sampler {
     }
 
     @Override
-    public void stop(boolean cancelled) {
+    public synchronized void stop(boolean cancelled) {
+        this.stopped = true;
         this.windowStatisticsCollector.stop();
-        //TODO:Fix sockets
-        /*
-        for (ViewerSocket viewerSocket : this.viewerSockets) {
-            viewerSocket.processSamplerStopped(this);
+        if (this.socketStatisticsTask != null) {
+            this.socketStatisticsTask.cancel(false);
         }
-        */
+        this.viewerSockets.forEach(ViewerSocket::close);
+        this.viewerSockets.clear();
     }
 
-    //TODO:Fix sockets
-/*
+    protected abstract ScheduledExecutorService getScheduler();
+
     @Override
-    public void attachSocket(ViewerSocket socket) {
+    public synchronized void attachSocket(ViewerSocket socket) {
+        if (this.stopped || !socket.isOpen()) {
+            throw new IllegalStateException("Profiler or viewer connection already closed");
+        }
+        if (this.socketStatisticsTask == null) {
+            int interval = ViewerSocket.STATISTICS_INTERVAL_SECONDS;
+            this.socketStatisticsTask = getScheduler().scheduleAtFixedRate(this::sendStatisticsToSocket, interval, interval, TimeUnit.SECONDS);
+        }
         this.viewerSockets.add(socket);
     }
 
     @Override
-    public Collection<ViewerSocket> getAttachedSockets() {
-        return this.viewerSockets;
+    public boolean trustViewer(String id) {
+        return this.viewerSockets.stream().anyMatch(socket -> socket.trust(id));
     }
 
     protected void processWindowRotate() {
-        this.viewerSockets.removeIf(socket -> {
-            if (!socket.isOpen()) {
-                return true;
-            }
-
-            socket.processWindowRotate(this);
-            return false;
-        });
+        if (!this.viewerSockets.isEmpty()) {
+            this.platform.getPlugin().executeAsync(() -> {
+                for (ViewerSocket socket : this.viewerSockets) {
+                    socket.processWindowRotate(this);
+                }
+            });
+        }
     }
 
-    protected void sendStatisticsToSocket() {
+    private void sendStatisticsToSocket() {
         try {
-            this.viewerSockets.removeIf(socket -> !socket.isOpen());
-            if (this.viewerSockets.isEmpty()) {
-                return;
+            synchronized (this) {
+                this.viewerSockets.forEach(ViewerSocket::checkTimeout);
+                this.viewerSockets.removeIf(socket -> !socket.isOpen());
+                if (this.viewerSockets.isEmpty()) {
+                    this.socketStatisticsTask.cancel(false);
+                    this.socketStatisticsTask = null;
+                    return;
+                }
             }
 
             SparkProtos.PlatformStatistics platform = this.platform.getStatisticsProvider().getPlatformStatistics(getInitialGcStats(), false);
@@ -186,7 +205,6 @@ public abstract class AbstractSampler implements Sampler {
             this.platform.getPlugin().log(Level.WARNING, "Exception occurred while sending statistics to viewer", e);
         }
     }
- */
 
     protected void writeMetadataToProto(SamplerData.Builder proto, SparkPlatform platform, CommandSender.Data creator, String comment, DataAggregator dataAggregator) {
         SamplerMetadata.Builder metadata = SamplerMetadata.newBuilder()
@@ -197,7 +215,7 @@ public abstract class AbstractSampler implements Sampler {
                 .setThreadDumper(this.threadDumper.getMetadata())
                 .setDataAggregator(dataAggregator.getMetadata());
 
-        SparkMetadata.gather(platform, creator, getInitialGcStats()).writeTo(metadata);
+        SparkMetadata.gather(platform, creator, getInitialGcStats(), !proto.hasChannelInfo()).writeTo(metadata);
 
         if (comment != null) {
             metadata.setComment(comment);

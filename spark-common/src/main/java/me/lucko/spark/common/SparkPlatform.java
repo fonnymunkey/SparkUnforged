@@ -63,6 +63,7 @@ import me.lucko.spark.common.util.config.Configuration;
 import me.lucko.spark.common.util.config.FileConfiguration;
 import me.lucko.spark.common.util.config.RuntimeConfiguration;
 import me.lucko.spark.common.util.log.SparkStaticLogger;
+import me.lucko.spark.common.ws.TrustedKeyStore;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 
@@ -101,10 +102,8 @@ public class SparkPlatform {
     private final Configuration configuration;
     private final String viewerUrl;
     private final BytebinClient bytebinClient;
-    //TODO:Fix sockets
-    //private final BytesocksClient bytesocksClient;
-    //TODO:Fix sockets
-    //private final TrustedKeyStore trustedKeyStore;
+    private final String bytesocksHost;
+    private final TrustedKeyStore trustedKeyStore;
     private final boolean disableResponseBroadcast;
     private final List<CommandModule> commandModules;
     private final List<Command> commands;
@@ -137,15 +136,10 @@ public class SparkPlatform {
 
         this.viewerUrl = this.configuration.getOrSaveString("viewerUrl", "https://spark.lucko.me/");
         String bytebinUrl = this.configuration.getOrSaveString("bytebinUrl", "https://spark-usercontent.lucko.me/");
-        //TODO:Fix sockets
-        //String bytesocksHost = this.configuration.getString("bytesocksHost", "spark-usersockets.lucko.me");
+        this.bytesocksHost = this.configuration.getString("bytesocksHost", "spark-usersockets.lucko.me");
 
         this.bytebinClient = new BytebinClient(bytebinUrl, "spark-plugin");
-
-        //TODO:Fix sockets
-        //this.bytesocksClient = BytesocksClient.create(bytesocksHost, "spark-plugin");
-        //TODO:Fix sockets
-        //this.trustedKeyStore = new TrustedKeyStore(this.configuration);
+        this.trustedKeyStore = new TrustedKeyStore(this.configuration);
 
         this.disableResponseBroadcast = this.configuration.getOrSaveBoolean("disableResponseBroadcast", false);
 
@@ -257,18 +251,14 @@ public class SparkPlatform {
     public BytebinClient getBytebinClient() {
         return this.bytebinClient;
     }
-    //TODO:Fix sockets
-/*
-    public BytesocksClient getBytesocksClient() {
-        return this.bytesocksClient;
+
+    public String getBytesocksHost() {
+        return this.bytesocksHost;
     }
- */
-    //TODO:Fix sockets
-/*
+
     public TrustedKeyStore getTrustedKeyStore() {
         return this.trustedKeyStore;
     }
- */
 
     public boolean shouldBroadcastResponse() {
         return !this.disableResponseBroadcast;

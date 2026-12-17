@@ -111,8 +111,7 @@ public class AsyncSampler extends AbstractSampler {
         this.currentJob = job;
 
         // rotate the sampler job to put data into a new window
-        boolean shouldNotRotate = this.sampleCollector instanceof SampleCollector.Allocation && ((SampleCollector.Allocation) this.sampleCollector).isLiveOnly();
-        if (!shouldNotRotate) {
+        if (supportsLiveViewer()) {
             this.scheduler.scheduleAtFixedRate(
                     this::rotateProfilerJob,
                     ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
@@ -163,8 +162,7 @@ public class AsyncSampler extends AbstractSampler {
                 this.dataAggregator.pruneData(predicate);
                 this.windowStatisticsCollector.pruneStatistics(predicate);
 
-                //TODO:Fix sockets
-                //this.scheduler.execute(this::processWindowRotate);
+                processWindowRotate();
             }
         } catch (Throwable e) {
             this.platform.getPlugin().log(Level.WARNING, "Exception occurred while rotating profiler job", e);
@@ -220,18 +218,15 @@ public class AsyncSampler extends AbstractSampler {
         }
     }
 
-    //TODO:Fix sockets
-/*
     @Override
-    public void attachSocket(ViewerSocket socket) {
-        super.attachSocket(socket);
-
-        if (this.socketStatisticsTask == null) {
-            this.socketStatisticsTask = this.scheduler.scheduleAtFixedRate(this::sendStatisticsToSocket, 10, 10, TimeUnit.SECONDS);
-        }
+    public boolean supportsLiveViewer() {
+        return !(this.sampleCollector instanceof SampleCollector.Allocation && ((SampleCollector.Allocation) this.sampleCollector).isLiveOnly());
     }
 
- */
+    @Override
+    protected ScheduledThreadPoolExecutor getScheduler() {
+        return this.scheduler;
+    }
 
     @Override
     public SamplerType getType() {

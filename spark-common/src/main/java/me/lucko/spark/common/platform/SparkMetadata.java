@@ -40,11 +40,15 @@ import java.util.logging.Level;
 public class SparkMetadata {
 
     public static SparkMetadata gather(SparkPlatform platform, CommandSender.Data creator, Map<String, GarbageCollectorStatistics> initialGcStats) {
+        return gather(platform, creator, initialGcStats, true);
+    }
+
+    public static SparkMetadata gather(SparkPlatform platform, CommandSender.Data creator, Map<String, GarbageCollectorStatistics> initialGcStats, boolean includeWorld) {
         PlatformMetadata platformMetadata = platform.getPlugin().getPlatformInfo().toData().toProto();
 
         PlatformStatistics platformStatistics = null;
         try {
-            platformStatistics = platform.getStatisticsProvider().getPlatformStatistics(initialGcStats, true);
+            platformStatistics = platform.getStatisticsProvider().getPlatformStatistics(initialGcStats, includeWorld);
         } catch (Exception e) {
             platform.getPlugin().log(Level.WARNING, "Failed to gather platform statistics", e);
         }

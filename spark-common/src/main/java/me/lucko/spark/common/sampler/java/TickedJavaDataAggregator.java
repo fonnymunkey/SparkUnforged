@@ -22,7 +22,6 @@ package me.lucko.spark.common.sampler.java;
 
 import me.lucko.spark.common.sampler.SamplerSettings;
 import me.lucko.spark.common.sampler.aggregator.DataAggregator;
-import me.lucko.spark.common.sampler.node.ThreadNode;
 import me.lucko.spark.common.sampler.window.WindowStatisticsCollector;
 import me.lucko.spark.common.tick.TickHook;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerMetadata;
@@ -73,11 +72,19 @@ public class TickedJavaDataAggregator extends JavaDataAggregator {
     }
 
     @Override
-    public SamplerMetadata.DataAggregator getMetadata() {
-        // push the current tick (so numberOfTicks is accurate)
+    protected boolean isComplete() {
         synchronized (this.mutex) {
-            pushCurrentTick(Runnable::run);
-            this.currentData = null;
+            return super.isComplete() && this.currentData == null;
+        }
+    }
+
+    @Override
+    public SamplerMetadata.DataAggregator getMetadata() {
+        if (this.workerPool.isShutdown()) {
+            synchronized (this.mutex) {
+                pushCurrentTick(Runnable::run);
+                this.currentData = null;
+            }
         }
 
         return SamplerMetadata.DataAggregator.newBuilder()
@@ -93,7 +100,7 @@ public class TickedJavaDataAggregator extends JavaDataAggregator {
         synchronized (this.mutex) {
             int tick = this.tickHook.getCurrentTick();
             if (this.currentTick != tick || this.currentData == null) {
-                pushCurrentTick(this.workerPool);
+                pushCurrentTick(this.workerPool.isShutdown() ? Runnable::run : this.workerPool);
                 this.currentTick = tick;
                 this.currentData = new TickList(this.expectedSize, window);
             }
@@ -119,16 +126,6 @@ public class TickedJavaDataAggregator extends JavaDataAggregator {
 
         executor.execute(currentData);
         this.tickCounter.increment();
-    }
-
-    @Override
-    public List<ThreadNode> exportData() {
-        // push the current tick
-        synchronized (this.mutex) {
-            pushCurrentTick(Runnable::run);
-        }
-
-        return super.exportData();
     }
 
     private final class TickList implements Runnable {

@@ -23,199 +23,185 @@
  */
 
 package me.lucko.spark.common.ws;
-//TODO:Fix sockets
-/*
+
 import com.google.protobuf.ByteString;
-import me.lucko.bytesocks.client.BytesocksClient;
 import me.lucko.spark.common.SparkPlatform;
+import me.lucko.spark.common.util.SparkThreadFactory;
+import me.lucko.spark.proto.SparkSamplerProtos.SocketChannelInfo;
 import me.lucko.spark.proto.SparkWebSocketProtos.PacketWrapper;
 import me.lucko.spark.proto.SparkWebSocketProtos.RawPacket;
+import org.java_websocket.client.WebSocketClient;
+import org.java_websocket.drafts.Draft_6455;
+import org.java_websocket.handshake.ServerHandshake;
 
 import java.io.IOException;
-import java.security.PrivateKey;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.util.Base64;
-import java.util.function.Consumer;
+import java.util.Collections;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 
-**
- * Controls a websocket connection between a spark server (the plugin/mod) and a spark client (the web viewer).
- *
-public class ViewerSocketConnection implements BytesocksClient.Listener, AutoCloseable {
+final class ViewerSocketConnection extends WebSocketClient implements AutoCloseable {
+    private static final SparkThreadFactory CONNECTION_THREADS = new SparkThreadFactory();
+    private static final int TIMEOUT_MILLIS = 10000;
+    private static final String USER_AGENT = "spark-plugin";
+    private static final int VERSION = 1;
+    private static final CryptoAlgorithm CRYPTO = CryptoAlgorithm.RSA2048;
 
-    ** The protocol version *
-    public static final int VERSION_1 = 1;
-    ** The crypto algorithm used to sign/verify messages sent between the server and client *
-    public static final CryptoAlgorithm CRYPTO = CryptoAlgorithm.RSA2048;
-
-    ** The platform *
     private final SparkPlatform platform;
-    ** The underlying listener *
-    private final Listener listener;
-    ** The private key used to sign messages sent from this connection *
-    private final PrivateKey privateKey;
-    ** The bytesocks socket *
-    private final BytesocksClient.Socket socket;
+    private final BiConsumer<PacketWrapper, PublicKey> listener;
+    private final KeyPair keys = CRYPTO.generateKeyPair();
+    private final String channelId;
+    private final CountDownLatch handshake = new CountDownLatch(1);
 
-    public ViewerSocketConnection(SparkPlatform platform, BytesocksClient client, Listener listener) throws Exception {
+    ViewerSocketConnection(SparkPlatform platform, BiConsumer<PacketWrapper, PublicKey> listener) throws Exception {
+        this(platform, listener, createChannel(platform.getBytesocksHost()));
+    }
+
+    private ViewerSocketConnection(SparkPlatform platform, BiConsumer<PacketWrapper, PublicKey> listener, String channelId) {
+        super(URI.create("wss://" + platform.getBytesocksHost() + "/" + channelId), new Draft_6455(),
+                Collections.singletonMap("User-Agent", USER_AGENT), TIMEOUT_MILLIS);
         this.platform = platform;
         this.listener = listener;
-        this.privateKey = platform.getTrustedKeyStore().getLocalPrivateKey();
-        this.socket = client.createAndConnect(this);
+        this.channelId = channelId;
+        setDaemon(true);
     }
 
-    public interface Listener {
-
-        **
-         * Checks if the given public key is trusted
-         *
-         * @param publicKey the public key
-         * @return true if trusted
-         *
-        boolean isKeyTrusted(PublicKey publicKey);
-
-        **
-         * Handles a packet sent to the socket
-         *
-         * @param packet the packet that was sent
-         * @param verified if the packet was signed by a trusted key
-         * @param publicKey the public key the packet was signed with
-         *
-        void onPacket(PacketWrapper packet, boolean verified, PublicKey publicKey) throws Exception;
-    }
-
-    **
-     * Gets the bytesocks channel id
-     *
-     * @return the channel id
-     *
-    public String getChannelId() {
-        return this.socket.channelId();
-    }
-
-    **
-     * Gets if the underlying socket is open
-     *
-     * @return true if the socket is open
-     *
-    public boolean isOpen() {
-        return this.socket.isOpen();
-    }
-
-    @Override
-    public void onText(String data) {
+    private static String createChannel(String host) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) URI.create("https://" + host + "/create").toURL().openConnection();
+        connection.setConnectTimeout(TIMEOUT_MILLIS);
+        connection.setReadTimeout(TIMEOUT_MILLIS);
+        connection.setRequestProperty("User-Agent", USER_AGENT);
+        FutureTask<String> request = new FutureTask<>(() -> {
+            try {
+                int status = connection.getResponseCode();
+                if (status != HttpURLConnection.HTTP_CREATED) {
+                    throw new IOException("Unable to create live viewer channel: HTTP " + status);
+                }
+                String id = connection.getHeaderField("Location");
+                if (id == null || id.isEmpty()) {
+                    throw new IOException("Live viewer relay returned no channel id");
+                }
+                return id;
+            } finally {
+                connection.disconnect();
+            }
+        });
+        CONNECTION_THREADS.newThread(request).start();
         try {
-            RawPacket packet = decodeRawPacket(data);
-            handleRawPacket(packet);
-        } catch (Exception e) {
-            this.platform.getPlugin().log(Level.WARNING, "Exception occurred while reading data from the socket", e);
+            return request.get(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException | TimeoutException e) {
+            if (request.cancel(true)) {
+                CONNECTION_THREADS.newThread(connection::disconnect).start();
+            }
+            throw e;
         }
     }
 
-    @Override
-    public void onError(Throwable error) {
-        this.platform.getPlugin().log(Level.INFO, "Socket error: " + error.getClass().getName() + " " + error.getMessage(), error);
-    }
-
-    @Override
-    public void onClose(int statusCode, String reason) {
-        //this.platform.getPlugin().log(Level.INFO, "Socket closed with status " + statusCode + " and reason " + reason);
-    }
-
-    **
-     * Sends a packet to the socket.
-     *
-     * @param packetBuilder the builder to construct the wrapper packet
-     *
-    public void sendPacket(Consumer<PacketWrapper.Builder> packetBuilder) {
-        PacketWrapper.Builder builder = PacketWrapper.newBuilder();
-        packetBuilder.accept(builder);
-        PacketWrapper wrapper = builder.build();
-
+    void open() throws IOException, InterruptedException {
+        CompletableFuture<Socket> transport = new CompletableFuture<>();
+        setDnsResolver(uri -> {
+            transport.complete(getSocket());
+            return InetAddress.getByName(uri.getHost());
+        });
+        connect();
         try {
-            sendPacket(wrapper);
-        } catch (Exception e) {
-            this.platform.getPlugin().log(Level.WARNING, "Exception occurred while sending data to the socket", e);
+            if (!this.handshake.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+                throw new SocketTimeoutException("Live viewer handshake timed out");
+            }
+            if (!isOpen()) {
+                throw new IOException("Unable to connect to the live viewer relay");
+            }
+        } catch (IOException | InterruptedException e) {
+            transport.thenAccept(socket -> {
+                try {
+                    socket.close();
+                } catch (IOException ex) {
+                    this.platform.getPlugin().log(Level.FINE, "Unable to close live viewer socket", ex);
+                }
+            });
+            throw e;
         }
     }
 
-    **
-     * Sends a packet to the socket.
-     *
-     * @param packet the packet to send
-     *
-    private void sendPacket(PacketWrapper packet) throws Exception {
-        ByteString msg = packet.toByteString();
-
-        // sign the message using the server private key
-        Signature sign = CRYPTO.createSignature();
-        sign.initSign(this.privateKey);
-        sign.update(msg.asReadOnlyByteBuffer());
-        byte[] signature = sign.sign();
-
-        sendRawPacket(RawPacket.newBuilder()
-                .setVersion(VERSION_1)
-                .setSignature(ByteString.copyFrom(signature))
-                .setMessage(msg)
-                .build()
-        );
+    SocketChannelInfo getChannelInfo() {
+        return SocketChannelInfo.newBuilder()
+                .setChannelId(this.channelId)
+                .setPublicKey(ByteString.copyFrom(this.keys.getPublic().getEncoded()))
+                .build();
     }
 
-    **
-     * Sends a raw packet to the socket.
-     *
-     * @param packet the packet to send
-     *
-    private void sendRawPacket(RawPacket packet) throws IOException {
-        byte[] buf = packet.toByteArray();
-        String encoded = Base64.getEncoder().encodeToString(buf);
-        this.socket.send(encoded);
+    @Override
+    public void onOpen(ServerHandshake handshake) {
+        this.handshake.countDown();
     }
 
-    **
-     * Decodes a raw packet sent to the socket.
-     *
-     * @param data the encoded data
-     * @return the decoded packet
-     *
-     *
-    private RawPacket decodeRawPacket(String data) throws IOException {
-        byte[] buf = Base64.getDecoder().decode(data);
-        return RawPacket.parseFrom(buf);
+    @Override
+    public void onClose(int code, String reason, boolean remote) {
+        this.handshake.countDown();
     }
 
-    **
-     * Handles a raw packet sent to the socket
-     *
-     * @param packet the packet
-     *
-    private void handleRawPacket(RawPacket packet) throws Exception {
-        int version = packet.getVersion();
-        if (version != VERSION_1) {
-            throw new IllegalArgumentException("Unsupported packet version " + version);
+    @Override
+    public void onMessage(String data) {
+        try {
+            RawPacket packet = RawPacket.parseFrom(Base64.getDecoder().decode(data));
+            if (packet.getVersion() != VERSION || packet.getPublicKey().isEmpty()) {
+                return;
+            }
+
+            PublicKey key = CRYPTO.decodePublicKey(packet.getPublicKey());
+            Signature verifier = CRYPTO.createSignature();
+            verifier.initVerify(key);
+            verifier.update(packet.getMessage().asReadOnlyByteBuffer());
+            if (verifier.verify(packet.getSignature().toByteArray())) {
+                this.listener.accept(PacketWrapper.parseFrom(packet.getMessage()), key);
+            }
+        } catch (GeneralSecurityException | IOException | IllegalArgumentException e) {
+            this.platform.getPlugin().log(Level.FINE, "Invalid live viewer packet", e);
         }
+    }
 
-        ByteString message = packet.getMessage();
-        PublicKey publicKey = CRYPTO.decodePublicKey(packet.getPublicKey());
-        ByteString signature = packet.getSignature();
+    @Override
+    public void onError(Exception error) {
+        this.handshake.countDown();
+        this.platform.getPlugin().log(Level.WARNING, "Live viewer connection failed", error);
+    }
 
-        boolean verified = false;
-        if (signature != null && publicKey != null && this.listener.isKeyTrusted(publicKey)) {
-            Signature sign = CRYPTO.createSignature();
-            sign.initVerify(publicKey);
-            sign.update(message.asReadOnlyByteBuffer());
-
-            verified = sign.verify(signature.toByteArray());
+    void send(PacketWrapper.Builder packet) {
+        if (!isOpen()) {
+            return;
         }
-
-        PacketWrapper wrapper = PacketWrapper.parseFrom(message);
-        this.listener.onPacket(wrapper, verified, publicKey);
+        try {
+            ByteString message = packet.build().toByteString();
+            Signature signer = CRYPTO.createSignature();
+            signer.initSign(this.keys.getPrivate());
+            signer.update(message.asReadOnlyByteBuffer());
+            RawPacket raw = RawPacket.newBuilder()
+                    .setVersion(VERSION)
+                    .setMessage(message)
+                    .setSignature(ByteString.copyFrom(signer.sign()))
+                    .build();
+            send(Base64.getEncoder().encodeToString(raw.toByteArray()));
+        } catch (GeneralSecurityException | RuntimeException e) {
+            this.platform.getPlugin().log(Level.WARNING, "Unable to send live viewer packet", e);
+        }
     }
 
     @Override
     public void close() {
-        this.socket.close(1001 * going away *, "spark plugin disconnected");
+        close(1001, "spark plugin disconnected");
     }
 }
-*/

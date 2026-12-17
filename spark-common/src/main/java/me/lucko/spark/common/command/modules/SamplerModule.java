@@ -26,7 +26,6 @@ package me.lucko.spark.common.command.modules;
 
 import com.google.common.collect.Iterables;
 
-import me.lucko.bytesocks.client.BytesocksClient;
 import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.activitylog.Activity;
 import me.lucko.spark.common.command.Arguments;
@@ -47,6 +46,7 @@ import me.lucko.spark.common.sampler.source.ClassSourceLookup;
 import me.lucko.spark.common.tick.TickHook;
 import me.lucko.spark.common.util.FormatUtil;
 import me.lucko.spark.common.util.MediaTypes;
+import me.lucko.spark.common.ws.ViewerSocket;
 import me.lucko.spark.proto.SparkSamplerProtos;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -82,7 +82,8 @@ public class SamplerModule implements CommandModule {
                 .aliases("profiler", "sampler")
                 .allowSubCommand(true)
                 .argumentUsage("info", "", null)
-                //.argumentUsage("open", "", null)//TODO:Fix sockets
+                .argumentUsage("open", "", null)
+                .argumentUsage("trust-viewer", "id", "client id")
                 .argumentUsage("start", "timeout", "timeout seconds")
                 .argumentUsage("start", "thread *", null)
                 .argumentUsage("start", "thread", "thread name")
@@ -103,6 +104,13 @@ public class SamplerModule implements CommandModule {
                             opts = new ArrayList<>(Arrays.asList("--comment", "--save-to-file"));
                             opts.removeAll(arguments);
                         }
+                        if (subCommand.equals("open")) {
+                            opts = new ArrayList<>(Arrays.asList("--comment", "--separate-parent-calls"));
+                            opts.removeAll(arguments);
+                        }
+                        if (subCommand.equals("trust-viewer") && !arguments.contains("--id")) {
+                            opts = Collections.singletonList("--id");
+                        }
                         if (subCommand.equals("start")) {
                             opts = new ArrayList<>(Arrays.asList("--timeout", "--regex", "--combine-all",
                                     "--not-combined", "--interval", "--only-ticks-over", "--ignore-sleeping", "--ignore-native",
@@ -113,7 +121,7 @@ public class SamplerModule implements CommandModule {
                     }
 
                     return TabCompleter.create()
-                            .at(0, CompletionSupplier.startsWith(Arrays.asList("info", "start", /*"open",*/ "stop", "cancel")))
+                            .at(0, CompletionSupplier.startsWith(Arrays.asList("info", "start", "open", "trust-viewer", "stop", "cancel")))
                             .from(1, CompletionSupplier.startsWith(opts))
                             .complete(arguments);
                 })
@@ -129,18 +137,15 @@ public class SamplerModule implements CommandModule {
             return;
         }
 
-        //TODO:Fix sockets
-/*
         if (subCommand.equals("open") || arguments.boolFlag("open")) {
-            profilerOpen(platform, sender, resp, arguments);
+            profilerOpen(platform, resp, arguments);
             return;
         }
 
         if (subCommand.equals("trust-viewer") || arguments.boolFlag("trust-viewer")) {
-            profilerTrustViewer(platform, sender, resp, arguments);
+            profilerTrustViewer(platform, resp, arguments);
             return;
         }
- */
 
         if (subCommand.equals("cancel") || arguments.boolFlag("cancel")) {
             profilerCancel(platform, resp);
@@ -277,9 +282,10 @@ public class SamplerModule implements CommandModule {
             resp.broadcastPrefixed(text("It will run in the background until it is stopped by an admin."));
             resp.broadcastPrefixed(text("To stop the profiler and upload the results, run:"));
             resp.broadcastPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler stop"));
-            //TODO:Fix sockets
-            //resp.broadcastPrefixed(text("To view the profiler while it's running, run:"));
-            //resp.broadcastPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            if (sampler.supportsLiveViewer()) {
+                resp.broadcastPrefixed(text("To view the profiler while it's running, run:"));
+                resp.broadcastPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            }
         } else {
             resp.broadcastPrefixed(text("The results will be automatically returned after the profiler has been running for " + FormatUtil.formatSeconds(timeoutSeconds) + "."));
         }
@@ -330,9 +336,10 @@ public class SamplerModule implements CommandModule {
                 resp.replyPrefixed(text("So far, it has profiled for " + FormatUtil.formatSeconds(runningTime) + "."));
             }
 
-            //TODO:Fix sockets
-            //resp.replyPrefixed(text("To view the profiler while it's running, run:"));
-            //resp.replyPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            if (sampler.supportsLiveViewer()) {
+                resp.replyPrefixed(text("To view the profiler while it's running, run:"));
+                resp.replyPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            }
 
             long timeout = sampler.getAutoEndTime();
             if (timeout == -1) {
@@ -348,15 +355,7 @@ public class SamplerModule implements CommandModule {
         }
     }
 
-    //TODO:Fix sockets
-/*
-    private void profilerOpen(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
-        BytesocksClient bytesocksClient = platform.getBytesocksClient();
-        if (bytesocksClient == null) {
-            resp.replyPrefixed(text("The live viewer is not supported.", RED));
-            return;
-        }
-
+    private void profilerOpen(SparkPlatform platform, CommandResponseHandler resp, Arguments arguments) {
         Sampler sampler = platform.getSamplerContainer().getActiveSampler();
         if (sampler == null) {
             resp.replyPrefixed(text("The profiler isn't running!"));
@@ -365,34 +364,30 @@ public class SamplerModule implements CommandModule {
             return;
         }
 
-        Sampler.ExportProps exportProps = getExportProps(platform, resp, arguments);
-        handleOpen(platform, bytesocksClient, resp, sampler, exportProps);
+        if (!sampler.supportsLiveViewer()) {
+            resp.replyPrefixed(text("Live-only allocation samples are available only after the profiler stops.", RED));
+            return;
+        }
+
+        handleOpen(platform, resp, sampler, getExportProps(platform, resp, arguments));
     }
- */
-/*
-    private void profilerTrustViewer(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
+
+    private void profilerTrustViewer(SparkPlatform platform, CommandResponseHandler resp, Arguments arguments) {
         Set<String> ids = arguments.stringFlag("id");
         if (ids.isEmpty()) {
             resp.replyPrefixed(text("Please provide a client id with '--id <client id>'."));
             return;
         }
 
+        Sampler sampler = platform.getSamplerContainer().getActiveSampler();
         for (String id : ids) {
-            boolean success = platform.getTrustedKeyStore().trustPendingKey(id);
-            if (success) {
-                Sampler sampler = platform.getSamplerContainer().getActiveSampler();
-                if (sampler != null) {
-                    for (ViewerSocket socket : sampler.getAttachedSockets()) {
-                        socket.sendClientTrustedMessage(id);
-                    }
-                }
+            if (sampler != null && sampler.trustViewer(id)) {
                 resp.replyPrefixed(text("Client connected to the viewer using id '" + id + "' is now trusted."));
             } else {
                 resp.replyPrefixed(text("Unable to find pending client with id '" + id + "'."));
             }
         }
     }
- */
 
     private void profilerCancel(SparkPlatform platform, CommandResponseHandler resp) {
         Sampler sampler = platform.getSamplerContainer().getActiveSampler();
@@ -500,18 +495,12 @@ public class SamplerModule implements CommandModule {
         }
     }
 
-    //TODO:Fix sockets
-/*
-    private void handleOpen(SparkPlatform platform, BytesocksClient bytesocksClient, CommandResponseHandler resp, Sampler sampler, Sampler.ExportProps exportProps) {
+    private void handleOpen(SparkPlatform platform, CommandResponseHandler resp, Sampler sampler, Sampler.ExportProps exportProps) {
+        ViewerSocket socket = null;
         try {
-            ViewerSocket socket = new ViewerSocket(platform, bytesocksClient, exportProps);
+            socket = new ViewerSocket(platform, exportProps);
+            String url = platform.getViewerUrl() + socket.upload(sampler);
             sampler.attachSocket(socket);
-            exportProps.channelInfo(socket.getPayload());
-
-            SparkSamplerProtos.SamplerData data = sampler.toProto(platform, exportProps);
-
-            String key = platform.getBytebinClient().postContent(data, MediaTypes.SPARK_SAMPLER_MEDIA_TYPE, "live").key();
-            String url = platform.getViewerUrl() + key;
 
             resp.broadcastPrefixed(text("Profiler live viewer:", GOLD));
             resp.broadcast(text()
@@ -538,11 +527,13 @@ public class SamplerModule implements CommandModule {
 
             platform.getActivityLog().addToLog(Activity.urlActivity(resp.senderData(), System.currentTimeMillis(), "Profiler (live)", url));
         } catch (Exception e) {
+            if (socket != null) {
+                socket.close();
+            }
             resp.replyPrefixed(text("An error occurred whilst opening the live profiler.", RED));
             platform.getPlugin().log(Level.WARNING, "Error whilst opening live profiler", e);
         }
     }
- */
 
     private Sampler.ExportProps getExportProps(SparkPlatform platform, CommandResponseHandler resp, Arguments arguments) {
         return new Sampler.ExportProps()

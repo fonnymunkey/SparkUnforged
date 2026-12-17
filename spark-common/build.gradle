@@ -22,9 +22,7 @@ dependencies {
     implementation 'net.bytebuddy:byte-buddy-agent:1.14.17'
     implementation "com.google.protobuf:protobuf-javalite:${protobufVersion}"
 
-    implementation('me.lucko:bytesocks-java-client:1.0-20230828.145440-5') {
-        exclude(module: 'slf4j-api')
-    }
+    implementation 'org.java-websocket:Java-WebSocket:1.6.0'
 
     api("net.kyori:adventure-api:${adventureVersion}") {
         exclude(module: 'adventure-bom')
