@@ -116,7 +116,7 @@ public abstract class ForgeSparkPlugin implements SparkPlugin {
 
     @Override
     public ClassSourceLookup createClassSourceLookup() {
-        return new ForgeClassSourceLookup();
+        return new ForgeClassSourceLookup(Loader.instance().getActiveModList());
     }
 
     @Override

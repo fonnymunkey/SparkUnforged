@@ -125,21 +125,18 @@ public interface ClassSourceLookup {
     interface ByUrl extends ClassSourceLookup {
 
         default String identifyUrl(URL url) throws URISyntaxException, MalformedURLException {
-            Path path = null;
-
-            String protocol = url.getProtocol();
-            if (protocol.equals("file")) {
-                path = Paths.get(url.toURI());
-            } else if (protocol.equals("jar")) {
-                URL innerUrl = new URL(url.getPath());
-                path = Paths.get(innerUrl.getPath().split("!")[0]);
+            if ("jar".equals(url.getProtocol())) {
+                String path = url.getPath();
+                int entry = path.indexOf("!/");
+                if (entry < 0) {
+                    return null;
+                }
+                url = new URL(path.substring(0, entry));
             }
-
-            if (path != null) {
-                return identifyFile(path.toAbsolutePath().normalize());
+            if (!"file".equals(url.getProtocol())) {
+                return null;
             }
-
-            return null;
+            return identifyFile(Paths.get(url.toURI()).toAbsolutePath().normalize());
         }
 
         default String identifyFile(Path path) {
