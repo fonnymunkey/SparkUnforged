@@ -132,30 +132,29 @@ public class AsyncSampler extends AbstractSampler {
                     return;
                 }
 
-                try {
-                    // stop the previous job
+                int previousWindow = previousJob.getWindow();
+                int window = previousWindow + 1;
+                if (getMode() == SamplerMode.LOCK) {
+                    previousJob.flushWindow(this.dataAggregator);
+                } else {
                     previousJob.stop();
-                } catch (Exception e) {
-                    this.platform.getPlugin().log(Level.WARNING, "Failed to stop previous profiler job", e);
+                    AsyncProfilerJob newJob = this.profilerAccess.startNewProfilerJob();
+                    newJob.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
+                    newJob.start();
+                    this.currentJob = newJob;
                 }
-
-                // start a new job
-                int window = previousJob.getWindow() + 1;
-                AsyncProfilerJob newJob = this.profilerAccess.startNewProfilerJob();
-                newJob.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
-                newJob.start();
                 this.windowStatisticsCollector.recordWindowStartTime(window);
-                this.currentJob = newJob;
 
                 // collect statistics for the previous window
                 try {
-                    this.windowStatisticsCollector.measureNow(previousJob.getWindow());
+                    this.windowStatisticsCollector.measureNow(previousWindow);
                 } catch (Exception e) {
                     this.platform.getPlugin().log(Level.WARNING, "Failed to measure window statistics", e);
                 }
 
-                // aggregate the output of the previous job
-                previousJob.aggregate(this.dataAggregator);
+                if (previousJob != this.currentJob) {
+                    previousJob.aggregate(this.dataAggregator);
+                }
 
                 // prune data older than the history size
                 IntPredicate predicate = ProfilingWindowUtils.keepHistoryBefore(window);

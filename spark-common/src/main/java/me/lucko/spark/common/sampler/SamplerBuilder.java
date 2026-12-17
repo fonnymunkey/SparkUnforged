@@ -114,44 +114,68 @@ public class SamplerBuilder {
     }
 
     public Sampler start(SparkPlatform platform) throws UnsupportedOperationException {
+        Sampler sampler = build(platform);
+        sampler.start();
+        return sampler;
+    }
+
+    public Sampler build(SparkPlatform platform) {
         if (this.samplingInterval <= 0) {
             throw new IllegalArgumentException("samplingInterval = " + this.samplingInterval);
         }
 
-        if (this.mode == SamplerMode.ALLOCATION && this.forceJavaSampler) {
-            throw new UnsupportedOperationException("Allocation profiling requires async-profiler. Remove --force-java-sampler.");
+        if (this.mode != SamplerMode.EXECUTION && this.forceJavaSampler) {
+            String modeName = this.mode == SamplerMode.LOCK ? "Lock" : "Allocation";
+            throw new UnsupportedOperationException(modeName + " profiling requires async-profiler. Remove --force-java-sampler.");
         }
 
         AsyncProfilerAccess asyncProfiler = AsyncProfilerAccess.getInstance(platform);
 
         boolean onlyTicksOverMode = this.ticksOver != -1 && this.tickHook != null;
-        boolean canUseAsyncProfiler = asyncProfiler.checkSupported(platform) && (!onlyTicksOverMode || platform.getTickReporter() != null);
+        boolean canUseAsyncProfiler = !this.forceJavaSampler && asyncProfiler.checkSupported(platform) && (!onlyTicksOverMode || platform.getTickReporter() != null);
+        boolean ignoreSleeping = this.ignoreSleeping;
 
         if (this.mode == SamplerMode.ALLOCATION) {
-            if (!canUseAsyncProfiler || !asyncProfiler.checkAllocationProfilingSupported(platform)) {
-                throw new UnsupportedOperationException("Allocation profiling is not supported on your system. Check the console for more info.");
+            if (!canUseAsyncProfiler || asyncProfiler.getAllocationProfilingEvent() == null) {
+                throw new UnsupportedOperationException("Allocation profiling requires async-profiler's alloc event.");
             }
-            if (this.ignoreSleeping) {
+            if (ignoreSleeping) {
                 platform.getPlugin().log(Level.WARNING, "Ignoring sleeping threads is not supported in allocation profiling mode. Sleeping threads will be included in the results.");
+                ignoreSleeping = false;
+            }
+        } else if (this.mode == SamplerMode.LOCK) {
+            if (onlyTicksOverMode) {
+                throw new UnsupportedOperationException("Lock waits can span ticks. Remove --only-ticks-over to use --lock.");
+            }
+            if (!canUseAsyncProfiler || asyncProfiler.getLockProfilingEvent() == null) {
+                throw new UnsupportedOperationException("Lock profiling requires async-profiler's lock event, which is unavailable on this JVM or platform.");
+            }
+            if (ignoreSleeping) {
+                platform.getPlugin().log(Level.WARNING, "Ignoring --ignore-sleeping because parked threads can be waiting for locks.");
+                ignoreSleeping = false;
             }
         }
 
-        if (this.forceJavaSampler) {
-            canUseAsyncProfiler = false;
+        int interval = (int) (this.mode == SamplerMode.ALLOCATION ? this.samplingInterval : this.samplingInterval * 1000d);
+        if (this.mode == SamplerMode.LOCK && interval == 0) {
+            throw new IllegalArgumentException("The lock profiling interval must be at least 0.001 ms.");
         }
 
-        int interval = (int) (this.mode == SamplerMode.EXECUTION ?
-                this.samplingInterval * 1000d : // convert to microseconds
-                this.samplingInterval
-        );
-
-        SamplerSettings settings = new SamplerSettings(interval, this.threadDumper, this.threadGrouper.get(), this.autoEndTime, this.background, this.ignoreSleeping, this.ignoreNative);
+        SamplerSettings settings = new SamplerSettings(interval, this.threadDumper, this.threadGrouper.get(), this.autoEndTime, this.background, ignoreSleeping, this.ignoreNative);
 
         Sampler sampler;
         if (canUseAsyncProfiler) {
-            SampleCollector<?> collector = this.mode == SamplerMode.ALLOCATION
-                    ? new SampleCollector.Allocation(interval, this.allocLiveOnly)
-                    : new SampleCollector.Execution(interval);
+            SampleCollector<?> collector;
+            switch (this.mode) {
+                case ALLOCATION:
+                    collector = new SampleCollector.Allocation(interval, this.allocLiveOnly);
+                    break;
+                case LOCK:
+                    collector = new SampleCollector.Lock(interval);
+                    break;
+                default:
+                    collector = new SampleCollector.Execution(interval);
+            }
             sampler = onlyTicksOverMode
                     ? new AsyncSampler(platform, settings, collector, this.ticksOver)
                     : new AsyncSampler(platform, settings, collector);
@@ -161,7 +185,6 @@ public class SamplerBuilder {
                     : new JavaSampler(platform, settings);
         }
 
-        sampler.start();
         return sampler;
     }
 

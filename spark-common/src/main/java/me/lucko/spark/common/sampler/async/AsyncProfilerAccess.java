@@ -58,6 +58,8 @@ public class AsyncProfilerAccess {
     private final ProfilingEvent profilingEvent;
     /** The event to use for allocation profiling */
     private final ProfilingEvent allocationProfilingEvent;
+    /** The event to use for lock profiling */
+    private final ProfilingEvent lockProfilingEvent;
 
     /** If profiler is null, contains the reason why setup failed */
     private final Exception setupException;
@@ -66,6 +68,7 @@ public class AsyncProfilerAccess {
         AsyncProfiler profiler;
         ProfilingEvent profilingEvent = null;
         ProfilingEvent allocationProfilingEvent = null;
+        ProfilingEvent lockProfilingEvent = null;
         Exception setupException = null;
 
         try {
@@ -76,6 +79,8 @@ public class AsyncProfilerAccess {
                     profilingEvent = ProfilingEvent.WALL;
                 } else if (Events.ALLOC.equals(event)) {
                     allocationProfilingEvent = ProfilingEvent.ALLOC;
+                } else if (Events.LOCK.equals(event)) {
+                    lockProfilingEvent = ProfilingEvent.LOCK;
                 }
             }
             if (profilingEvent == null) {
@@ -89,6 +94,7 @@ public class AsyncProfilerAccess {
         this.profiler = profiler;
         this.profilingEvent = profilingEvent;
         this.allocationProfilingEvent = allocationProfilingEvent;
+        this.lockProfilingEvent = lockProfilingEvent;
         this.setupException = setupException;
     }
 
@@ -107,11 +113,15 @@ public class AsyncProfilerAccess {
         return this.allocationProfilingEvent;
     }
 
+    public ProfilingEvent getLockProfilingEvent() {
+        return this.lockProfilingEvent;
+    }
+
     public boolean checkSupported(SparkPlatform platform) {
         if (this.setupException != null) {
             if (this.setupException instanceof UnsupportedSystemException) {
                 platform.getPlugin().log(Level.INFO, "The async-profiler engine is not supported for your os/arch (" +
-                        this.setupException.getMessage() + "), so the built-in Java engine will be used instead.");
+                        this.setupException.getMessage() + ").");
             } else if (this.setupException instanceof NativeLoadingException && this.setupException.getCause().getMessage().contains("libstdc++")) {
                 platform.getPlugin().log(Level.WARNING, "Unable to initialise the async-profiler engine because libstdc++ is not installed.");
                 platform.getPlugin().log(Level.WARNING, "Please see here for more information: https://spark.lucko.me/docs/misc/Using-async-profiler#install-libstdc");
@@ -123,15 +133,6 @@ public class AsyncProfilerAccess {
 
         }
         return this.profiler != null;
-    }
-
-    public boolean checkAllocationProfilingSupported(SparkPlatform platform) {
-        boolean supported = this.allocationProfilingEvent != null;
-        if (!supported && this.profiler != null) {
-            platform.getPlugin().log(Level.WARNING, "The allocation profiling mode is not supported on your system. This is most likely because Hotspot debug symbols are not available.");
-            platform.getPlugin().log(Level.WARNING, "To resolve, try installing the 'openjdk-11-dbg' or 'openjdk-8-dbg' package using your OS package manager.");
-        }
-        return supported;
     }
 
     public String getVersion() {
@@ -180,7 +181,8 @@ public class AsyncProfilerAccess {
 
     public enum ProfilingEvent {
         WALL(Events.WALL),
-        ALLOC(Events.ALLOC);
+        ALLOC(Events.ALLOC),
+        LOCK(Events.LOCK);
 
         private final String id;
 

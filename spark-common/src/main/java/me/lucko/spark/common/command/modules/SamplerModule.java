@@ -52,6 +52,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -92,6 +93,7 @@ public class SamplerModule implements CommandModule {
                 .argumentUsage("start", "ignore-sleeping", null)
                 .argumentUsage("start", "ignore-native", null)
                 .argumentUsage("start", "alloc", null)
+                .argumentUsage("start", "lock", null)
                 .argumentUsage("stop", "", null)
                 .argumentUsage("cancel", "", null)
                 .executor(this::profiler)
@@ -114,7 +116,7 @@ public class SamplerModule implements CommandModule {
                         if (subCommand.equals("start")) {
                             opts = new ArrayList<>(Arrays.asList("--timeout", "--regex", "--combine-all",
                                     "--not-combined", "--interval", "--only-ticks-over", "--ignore-sleeping", "--ignore-native",
-                                    "--force-java-sampler", "--alloc", "--alloc-live-only"));
+                                    "--force-java-sampler", "--alloc", "--alloc-live-only", "--lock"));
                             opts.removeAll(arguments);
                             opts.add("--thread"); // allowed multiple times
                         }
@@ -170,18 +172,18 @@ public class SamplerModule implements CommandModule {
     }
 
     private void profilerStart(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
+        boolean allocLiveOnly = arguments.boolFlag("alloc-live-only");
+        boolean alloc = arguments.boolFlag("alloc") || allocLiveOnly;
+        boolean lock = arguments.boolFlag("lock");
+        if (lock && alloc) {
+            resp.replyPrefixed(text("The --lock flag cannot be used with --alloc or --alloc-live-only.", RED));
+            return;
+        }
+
         Sampler previousSampler = platform.getSamplerContainer().getActiveSampler();
-        if (previousSampler != null) {
-            if (previousSampler.isRunningInBackground()) {
-                // there is a background profiler running - stop that first
-                resp.replyPrefixed(text("Stopping the background profiler before starting... please wait"));
-                previousSampler.stop(true);
-                platform.getSamplerContainer().unsetActiveSampler(previousSampler);
-            } else {
-                // there is a non-background profiler running - tell the user
-                profilerInfo(platform, resp);
-                return;
-            }
+        if (previousSampler != null && !previousSampler.isRunningInBackground()) {
+            profilerInfo(platform, resp);
+            return;
         }
 
         int timeoutSeconds = arguments.intFlag("timeout");
@@ -196,8 +198,7 @@ public class SamplerModule implements CommandModule {
                     "Consider setting a timeout value over 30 seconds."));
         }
 
-        SamplerMode mode = arguments.boolFlag("alloc") ? SamplerMode.ALLOCATION : SamplerMode.EXECUTION;
-        boolean allocLiveOnly = arguments.boolFlag("alloc-live-only");
+        SamplerMode mode = alloc ? SamplerMode.ALLOCATION : lock ? SamplerMode.LOCK : SamplerMode.EXECUTION;
 
         double interval = arguments.doubleFlag("interval");
         if (interval <= 0) {
@@ -243,8 +244,6 @@ public class SamplerModule implements CommandModule {
             }
         }
 
-        resp.broadcastPrefixed(text("Starting a new profiler, please wait..."));
-
         SamplerBuilder builder = new SamplerBuilder();
         builder.mode(mode);
         builder.threadDumper(threadDumper);
@@ -263,16 +262,29 @@ public class SamplerModule implements CommandModule {
 
         Sampler sampler;
         try {
-            sampler = builder.start(platform);
-        } catch (UnsupportedOperationException | IllegalStateException e) {
+            sampler = builder.build(platform);
+            if (previousSampler != null) {
+                resp.replyPrefixed(text("Stopping the background profiler before starting... please wait"));
+                platform.getSamplerContainer().stopActiveSampler(true);
+            }
+            resp.broadcastPrefixed(text("Starting a new profiler, please wait..."));
+            sampler.start();
+        } catch (UnsupportedOperationException | IllegalStateException | IllegalArgumentException | UncheckedIOException e) {
             resp.replyPrefixed(text(e.getMessage(), RED));
+            if (previousSampler != null && platform.getSamplerContainer().getActiveSampler() == null) {
+                try {
+                    platform.getBackgroundSamplerManager().restartBackgroundSampler();
+                } catch (RuntimeException restartFailure) {
+                    platform.getPlugin().log(Level.WARNING, "Unable to restart the background profiler", restartFailure);
+                }
+            }
             return;
         }
 
         platform.getSamplerContainer().setActiveSampler(sampler);
 
         resp.broadcastPrefixed(text()
-                .append(text((mode == SamplerMode.ALLOCATION ? "Allocation Profiler" : "Profiler") + " is now running!", GOLD))
+                .append(text((alloc ? "Allocation Profiler" : lock ? "Lock Profiler" : "Profiler") + " is now running!", GOLD))
                 .append(space())
                 .append(text("(" + (sampler instanceof AsyncSampler ? "async" : "built-in java") + ")", DARK_GRAY))
                 .build()

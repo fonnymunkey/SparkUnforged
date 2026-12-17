@@ -90,6 +90,7 @@ public class AsyncProfilerJob {
 
     /** The file used by async-profiler to output data */
     private Path outputFile;
+    private long readOffset;
 
     private AsyncProfilerJob(AsyncProfilerAccess access, AsyncProfiler profiler) {
         this.access = access;
@@ -210,13 +211,25 @@ public class AsyncProfilerJob {
         }
     }
 
-    /**
-     * Aggregates the collected data.
-     */
+    void flushWindow(AsyncDataAggregator dataAggregator) {
+        checkActive();
+        execute(ImmutableList.of("dump", "jfr"));
+        readRecording(dataAggregator);
+        this.window++;
+    }
+
     public void aggregate(AsyncDataAggregator dataAggregator) {
-        // read the jfr file produced by async-profiler
-        try (JfrReader reader = new JfrReader(this.outputFile)) {
+        try {
+            readRecording(dataAggregator);
+        } finally {
+            deleteOutputFile();
+        }
+    }
+
+    private void readRecording(AsyncDataAggregator dataAggregator) {
+        try (JfrReader reader = new JfrReader(this.outputFile, this.readOffset)) {
             readSegments(reader, this.sampleCollector, dataAggregator);
+            this.readOffset = reader.nextChunkOffset();
         } catch (Exception e) {
             boolean fileExists;
             try {
@@ -231,8 +244,6 @@ public class AsyncProfilerJob {
                 throw new JfrParsingException("Error parsing JFR data from profiler output - file " + this.outputFile + " does not exist!", e);
             }
         }
-
-        deleteOutputFile();
     }
 
     public void deleteOutputFile() {

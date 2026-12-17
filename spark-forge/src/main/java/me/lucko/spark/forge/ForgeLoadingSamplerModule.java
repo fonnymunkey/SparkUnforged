@@ -83,7 +83,7 @@ public class ForgeLoadingSamplerModule {
         Configuration config = platform.getConfiguration();
         boolean memAlloc = config.getOrSaveBoolean(OPTION_ALLOC, false);
         SamplerMode mode = memAlloc ? SamplerMode.ALLOCATION : SamplerMode.EXECUTION;
-        int interval = config.getOrSaveInteger(memAlloc ? OPTION_ALLOC_INTERVAL : OPTION_INTERVAL, mode.defaultInterval());
+        int interval = config.getOrSaveInteger(memAlloc ? OPTION_ALLOC_INTERVAL : OPTION_INTERVAL, (int) mode.defaultInterval());
         boolean useAsync = config.getOrSaveString(OPTION_ENGINE, "async").equals("async");
         boolean ignoreSleeping = config.getOrSaveBoolean(OPTION_IGNORE_SLEEPING, true);
         boolean ignoreNative = config.getOrSaveBoolean(OPTION_IGNORE_NATIVE, false);

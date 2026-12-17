@@ -41,6 +41,7 @@ public class JfrReader implements Closeable {
     private ByteBuffer buf;
     private final long fileSize;
     private long filePosition;
+    private long nextChunkOffset;
     private byte state;
 
     public long startNanos = Long.MAX_VALUE;
@@ -78,16 +79,29 @@ public class JfrReader implements Closeable {
     private int threadPark;
     private int activeSetting;
 
-    public JfrReader(Path path) throws IOException { // spark - Path instead of String
-        this.ch = FileChannel.open(path, StandardOpenOption.READ); // spark - Path instead of String
-        this.buf = ByteBuffer.allocateDirect(BUFFER_SIZE);
-        this.fileSize = ch.size();
+    public JfrReader(Path path) throws IOException {
+        this(path, 0);
+    }
 
-        buf.flip();
-        ensureBytes(CHUNK_HEADER_SIZE);
-        if (!readChunk(0)) {
-            throw new IOException("Incomplete JFR file");
+    public JfrReader(Path path, long offset) throws IOException {
+        this.ch = FileChannel.open(path, StandardOpenOption.READ);
+        try {
+            this.buf = ByteBuffer.allocateDirect(BUFFER_SIZE);
+            this.fileSize = ch.size();
+            this.filePosition = offset;
+            ch.position(offset);
+            buf.flip();
+            if (!ensureBytes(CHUNK_HEADER_SIZE) || !readChunk(0)) {
+                throw new IOException("Incomplete JFR file");
+            }
+        } catch (IOException | RuntimeException e) {
+            ch.close();
+            throw e;
         }
+    }
+
+    public long nextChunkOffset() {
+        return nextChunkOffset;
     }
 
     public JfrReader(ByteBuffer buf) throws IOException {
@@ -245,6 +259,9 @@ public class JfrReader implements Closeable {
     private ContendedLock readContendedLock(boolean hasTimeout) {
         long time = getVarlong();
         long duration = getVarlong();
+        if (ticksPerSec > 0 && ticksPerSec != 1_000_000_000L) {
+            duration = (long) (duration * (1_000_000_000d / ticksPerSec));
+        }
         int tid = getVarint();
         int stackTraceId = getVarint();
         int classId = getVarint();
@@ -290,6 +307,7 @@ public class JfrReader implements Closeable {
             return false;
         }
 
+        nextChunkOffset = chunkStart + chunkSize;
         chunkStartNanos = buf.getLong(pos + 32);
         chunkEndNanos = buf.getLong(pos + 32) + buf.getLong(pos + 40);
         chunkStartTicks = buf.getLong(pos + 48);
@@ -812,7 +830,7 @@ public class JfrReader implements Closeable {
         }
     }
 
-    static class ContendedLock extends Event {
+    public static class ContendedLock extends Event {
         public final long duration;
         public final int classId;
 

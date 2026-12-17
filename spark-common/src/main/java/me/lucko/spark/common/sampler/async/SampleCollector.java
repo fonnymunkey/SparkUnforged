@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableList;
 import me.lucko.spark.common.sampler.SamplerMode;
 import me.lucko.spark.common.sampler.async.AsyncProfilerAccess.ProfilingEvent;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader.AllocationSample;
+import me.lucko.spark.common.sampler.async.jfr.JfrReader.ContendedLock;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader.Event;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader.ExecutionSample;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader.LiveObject;
@@ -148,6 +149,35 @@ public interface SampleCollector<E extends Event> {
         @Override
         public SamplerMode getMode() {
             return SamplerMode.ALLOCATION;
+        }
+    }
+
+    final class Lock implements SampleCollector<ContendedLock> {
+        private final int thresholdMicros;
+
+        public Lock(int thresholdMicros) {
+            this.thresholdMicros = thresholdMicros;
+        }
+
+        @Override
+        public Collection<String> initArguments(AsyncProfilerAccess access) {
+            ProfilingEvent event = Objects.requireNonNull(access.getLockProfilingEvent(), "event");
+            return ImmutableList.of("event=" + event, "lock=" + this.thresholdMicros * 1000L);
+        }
+
+        @Override
+        public Class<ContendedLock> eventClass() {
+            return ContendedLock.class;
+        }
+
+        @Override
+        public long measure(ContendedLock event) {
+            return event.value();
+        }
+
+        @Override
+        public SamplerMode getMode() {
+            return SamplerMode.LOCK;
         }
     }
 
