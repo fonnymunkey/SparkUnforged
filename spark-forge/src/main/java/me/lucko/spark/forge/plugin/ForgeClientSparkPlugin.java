@@ -24,7 +24,10 @@
 
 package me.lucko.spark.forge.plugin;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import me.lucko.spark.common.command.modules.HealthModule;
+import me.lucko.spark.common.platform.MetadataProvider;
 import me.lucko.spark.common.platform.PlatformInfo;
 import me.lucko.spark.common.platform.world.WorldInfoProvider;
 import me.lucko.spark.common.sampler.ThreadDumper;
@@ -49,14 +52,17 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import net.minecraftforge.fml.common.network.FMLNetworkEvent;
+import org.lwjgl.opengl.GL11;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 public class ForgeClientSparkPlugin extends ForgeSparkPlugin implements ICommand {
 
     public static void register(ForgeSparkMod mod) {
+        captureGpuMetadata();
         ForgeClientSparkPlugin plugin = new ForgeClientSparkPlugin(mod, Minecraft.getMinecraft());
         plugin.enable();
         MinecraftForge.EVENT_BUS.register(plugin);
@@ -77,6 +83,29 @@ public class ForgeClientSparkPlugin extends ForgeSparkPlugin implements ICommand
         super(mod);
         this.minecraft = minecraft;
         this.gameThreadDumper = new ThreadDumper.Specific(((MinecraftAccessorMixin)minecraft).getThread());
+    }
+
+    static MetadataProvider queryGpuMetadata() {
+        JsonObject gpu = new JsonObject();
+        try {
+            addGlString(gpu, "Renderer", GL11.GL_RENDERER);
+            addGlString(gpu, "Vendor", GL11.GL_VENDOR);
+            addGlString(gpu, "OpenGL version", GL11.GL_VERSION);
+        } catch (RuntimeException | LinkageError e) {
+            return null;
+        }
+        if (gpu.size() == 0) {
+            return null;
+        }
+        Map<String, JsonElement> metadata = Collections.singletonMap("GPU", gpu);
+        return () -> metadata;
+    }
+
+    private static void addGlString(JsonObject gpu, String key, int parameter) {
+        String value = GL11.glGetString(parameter);
+        if (value != null && !value.isEmpty()) {
+            gpu.addProperty(key, value);
+        }
     }
 
     @SubscribeEvent
