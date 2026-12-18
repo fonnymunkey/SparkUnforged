@@ -45,6 +45,13 @@ public class RollingAverage implements DoubleAverageInfo {
         }
     }
 
+    public void clear() {
+        synchronized (this) {
+            this.samples.clear();
+            this.total = BigDecimal.ZERO;
+        }
+    }
+
     public void add(BigDecimal num) {
         synchronized (this) {
             this.total = this.total.add(num);
@@ -107,8 +114,45 @@ public class RollingAverage implements DoubleAverageInfo {
         }
         Arrays.sort(sortedSamples);
 
-        int rank = (int) Math.ceil(percentile * (sortedSamples.length - 1));
-        return sortedSamples[rank].doubleValue();
+        return percentile(sortedSamples, percentile);
+    }
+
+    private static double percentile(BigDecimal[] sorted, double percentile) {
+        return sorted.length == 0 ? 0 : sorted[(int) Math.ceil(percentile * (sorted.length - 1))].doubleValue();
+    }
+
+    public DoubleAverageInfo snapshot() {
+        BigDecimal[] sorted;
+        double mean;
+        synchronized (this) {
+            sorted = this.samples.toArray(new BigDecimal[this.samples.size()]);
+            mean = mean();
+        }
+        Arrays.sort(sorted);
+        return new DoubleAverageInfo() {
+            @Override
+            public double mean() {
+                return mean;
+            }
+
+            @Override
+            public double max() {
+                return percentile(1);
+            }
+
+            @Override
+            public double min() {
+                return percentile(0);
+            }
+
+            @Override
+            public double percentile(double percentile) {
+                if (percentile < 0 || percentile > 1) {
+                    throw new IllegalArgumentException("Invalid percentile " + percentile);
+                }
+                return RollingAverage.percentile(sorted, percentile);
+            }
+        };
     }
 
 }

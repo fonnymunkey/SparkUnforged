@@ -3,7 +3,6 @@ syntax = "proto3";
 package spark;
 
 import "spark/spark.proto";
-import "spark/spark_sampler.proto";
 
 option java_package = "me.lucko.spark.proto";
 option java_outer_classname = "SparkWebSocketProtos";
@@ -63,6 +62,7 @@ message ServerUpdateSamplerData {
 message ServerUpdateStatistics {
   PlatformStatistics platform = 1;
   SystemStatistics system = 2;
+  Metrics metrics = 3;
 }
 
 // (unsigned) Sent from the client -> server on initial connection

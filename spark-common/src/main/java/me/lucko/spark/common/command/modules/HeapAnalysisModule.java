@@ -117,8 +117,8 @@ public class HeapAnalysisModule implements CommandModule {
         }
 
         if (saveToFile) {
-            Path file = platform.resolveSaveFile("heapsummary", "sparkheap");
             try {
+                Path file = platform.resolveSaveFile("heapsummary", "sparkheap");
                 Files.write(file, output.toByteArray());
 
                 resp.broadcastPrefixed(text()
@@ -139,8 +139,6 @@ public class HeapAnalysisModule implements CommandModule {
     }
 
     private static void heapDump(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
-        Path file = platform.resolveSaveFile("heap", HeapDump.isOpenJ9() ? "phd" : "hprof");
-
         boolean liveOnly = !arguments.boolFlag("include-non-live");
 
         if (arguments.boolFlag("run-gc-before")) {
@@ -150,7 +148,9 @@ public class HeapAnalysisModule implements CommandModule {
 
         resp.broadcastPrefixed(text("Creating a new heap dump, please wait..."));
 
+        Path file;
         try {
+            file = platform.resolveSaveFile("heap", HeapDump.isOpenJ9() ? "phd" : "hprof");
             HeapDump.dumpHeap(file, liveOnly);
         } catch (Exception e) {
             resp.broadcastPrefixed(text("An error occurred whilst creating a heap dump.", RED));

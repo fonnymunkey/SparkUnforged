@@ -23,6 +23,7 @@ package me.lucko.spark.common.sampler.node;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.util.Objects;
+import java.util.function.Predicate;
 
 /**
  * Represents a stack trace element within the {@link AbstractNode node} structure.
@@ -39,6 +40,12 @@ public final class StackTraceNode extends AbstractNode {
 
     public StackTraceNode(Description description) {
         this.description = description;
+    }
+
+    public StackTraceNode copy() {
+        StackTraceNode copy = new StackTraceNode(this.description);
+        copy.merge(this);
+        return copy;
     }
 
     public String getClassName() {
@@ -83,7 +90,11 @@ public final class StackTraceNode extends AbstractNode {
          * @param parent the parent element
          * @return the description
          */
-        Description describe(T element, @Nullable T parent);
+        @Nullable Description describe(T element, @Nullable T parent);
+
+        default Describer<T> excluding(Predicate<T> excluded) {
+            return (element, parent) -> excluded.test(element) ? null : describe(element, parent);
+        }
     }
 
     public interface Description {

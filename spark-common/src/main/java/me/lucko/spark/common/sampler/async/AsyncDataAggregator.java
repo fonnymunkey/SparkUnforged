@@ -20,23 +20,22 @@
 
 package me.lucko.spark.common.sampler.async;
 
-import me.lucko.spark.common.sampler.ThreadGrouper;
+import me.lucko.spark.common.sampler.SamplerSettings;
 import me.lucko.spark.common.sampler.aggregator.AbstractDataAggregator;
 import me.lucko.spark.common.sampler.node.StackTraceNode;
-import me.lucko.spark.common.sampler.node.ThreadNode;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerMetadata;
 
 /**
  * Data aggregator for {@link AsyncSampler}.
  */
-public class AsyncDataAggregator extends AbstractDataAggregator implements AutoCloseable {
+public class AsyncDataAggregator extends AbstractDataAggregator<AsyncStackTraceElement> implements AutoCloseable {
 
     /** A describer for async-profiler stack trace elements. */
     private static final StackTraceNode.Describer<AsyncStackTraceElement> STACK_TRACE_DESCRIBER = (element, parent) ->
             new StackTraceNode.AsyncDescription(element.getClassName(), element.getMethodName(), element.getMethodDescription());
 
-    protected AsyncDataAggregator(ThreadGrouper threadGrouper, boolean ignoreSleeping) {
-        super(threadGrouper, ignoreSleeping);
+    protected AsyncDataAggregator(SamplerSettings settings) {
+        super(settings, STACK_TRACE_DESCRIBER, AsyncStackTraceElement::isNativeMethod);
     }
 
     @Override
@@ -52,8 +51,7 @@ public class AsyncDataAggregator extends AbstractDataAggregator implements AutoC
             return;
         }
         try {
-            ThreadNode node = getNode(this.threadGrouper.getGroup(element.getNativeThreadId(), element.getThreadName()));
-            node.log(STACK_TRACE_DESCRIBER, element.getStackTrace(), element.getValue(), window);
+            logStack(element.getNativeThreadId(), element.getThreadName(), element.getStackTrace(), element.getValue(), window);
         } catch (Exception e) {
             e.printStackTrace();
         }

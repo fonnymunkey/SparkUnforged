@@ -85,12 +85,9 @@ public class ProtoTimeEncoder {
         times.forEach((key, value) -> {
             // get the index for the given key
             Integer idx = this.keysToIndex.get(key);
-            if (idx == null) {
-                throw new RuntimeException("No index for key " + key + " in " + this.keysToIndex.keySet());
+            if (idx != null) {
+                array[idx] = this.valueTransformer.applyAsDouble(value.longValue());
             }
-
-            // store in the array
-            array[idx] = this.valueTransformer.applyAsDouble(value.longValue());
         });
 
         return array;

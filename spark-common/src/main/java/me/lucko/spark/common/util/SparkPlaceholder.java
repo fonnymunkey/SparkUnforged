@@ -193,7 +193,7 @@ public enum SparkPlaceholder {
         if (result == null) {
             return null;
         }
-        return GsonComponentSerializer.gson().serialize(result);
+        return GsonComponentSerializer.colorDownsamplingGson().serialize(result);
     }
     
 }

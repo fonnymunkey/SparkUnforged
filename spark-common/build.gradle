@@ -1,5 +1,5 @@
 plugins {
-    id 'com.google.protobuf' version '0.9.4'
+    id 'com.google.protobuf' version '0.9.5'
 }
 
 license {
@@ -9,51 +9,54 @@ license {
     }
 }
 
+def protobufVersion = '4.37.0'
+def adventureVersion = '4.26.1'
+def minecraftGson = 'com.google.code.gson:gson:2.8.0'
+def minecraftGuava = 'com.google.guava:guava:21.0'
+def minecraftJna = 'net.java.dev.jna:jna:4.4.0'
+
 dependencies {
     api project(':spark-api')
 
-    implementation 'tools.profiler:async-profiler:4.0' // spark native version: 87b7b42 (v4.0)
+    implementation 'tools.profiler:async-profiler:4.6' // spark native version: 557276c (v4.6)
     implementation 'org.ow2.asm:asm:9.7'
     implementation 'net.bytebuddy:byte-buddy-agent:1.14.17'
-    implementation 'com.google.protobuf:protobuf-javalite:4.27.1'
+    implementation "com.google.protobuf:protobuf-javalite:${protobufVersion}"
 
-    implementation('me.lucko:bytesocks-java-client:1.0-20230828.145440-5') {
-        exclude(module: 'slf4j-api')
-    }
+    implementation 'org.java-websocket:Java-WebSocket:1.6.0'
 
-    api('net.kyori:adventure-api:4.17.0') {
+    api("net.kyori:adventure-api:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'checker-qual')
         exclude(module: 'annotations')
     }
-    api('net.kyori:adventure-text-serializer-gson:4.17.0') {
+    api("net.kyori:adventure-text-serializer-gson:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'adventure-api')
         exclude(module: 'gson')
     }
-    api('net.kyori:adventure-text-serializer-legacy:4.17.0') {
+    api("net.kyori:adventure-text-serializer-legacy:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'adventure-api')
     }
-    implementation('net.kyori:adventure-text-feature-pagination:4.0.0-SNAPSHOT') {
+    implementation('net.kyori:adventure-text-feature-pagination:4.0.0-lucko-20260813.200026-1') {
         exclude(module: 'adventure-api')
     }
-    compileOnly 'com.google.code.gson:gson:2.7'
-    compileOnly 'com.google.guava:guava:19.0'
+    compileOnly minecraftGson
+    compileOnly minecraftGuava
+    compileOnly minecraftJna
     compileOnly 'org.checkerframework:checker-qual:3.44.0'
 
-    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.0-M2'
-    testImplementation 'org.junit.jupiter:junit-jupiter-engine:5.11.0-M2'
-    testImplementation 'org.junit.jupiter:junit-jupiter-params:5.11.0-M2'
-    // testImplementation "org.testcontainers:junit-jupiter:1.19.8"
-    // testImplementation 'org.mockito:mockito-core:5.12.0'
-    // testImplementation 'org.mockito:mockito-junit-jupiter:5.12.0'
+    testImplementation platform('org.junit:junit-bom:5.14.5')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
-    testImplementation 'com.google.code.gson:gson:2.7'
-    testImplementation 'com.google.guava:guava:19.0'
+    testImplementation minecraftGson
+    testImplementation minecraftGuava
+    testImplementation minecraftJna
     testImplementation 'org.checkerframework:checker-qual:3.44.0'
 
-    testImplementation('net.kyori:adventure-text-serializer-ansi:4.17.0') {
+    testImplementation("net.kyori:adventure-text-serializer-ansi:${adventureVersion}") {
         exclude(module: 'adventure-bom')
         exclude(module: 'adventure-api')
     }
@@ -61,7 +64,7 @@ dependencies {
 
 protobuf {
     protoc {
-        artifact = 'com.google.protobuf:protoc:4.27.1'
+        artifact = "com.google.protobuf:protoc:${protobufVersion}"
     }
     generateProtoTasks {
         all().each { task ->

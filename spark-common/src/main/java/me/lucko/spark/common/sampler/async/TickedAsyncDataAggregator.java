@@ -20,7 +20,7 @@
 
 package me.lucko.spark.common.sampler.async;
 
-import me.lucko.spark.common.sampler.ThreadGrouper;
+import me.lucko.spark.common.sampler.SamplerSettings;
 import me.lucko.spark.common.tick.TickReporter;
 import me.lucko.spark.proto.SparkSamplerProtos;
 
@@ -28,20 +28,22 @@ import java.util.concurrent.TimeUnit;
 
 public class TickedAsyncDataAggregator extends AsyncDataAggregator {
 
-    /** The callback called when this aggregator is closed, to clean up resources */
-    private final Runnable closeCallback;
+    private final TickReporter tickReporter;
 
     /** Tick durations under this threshold will not be inserted, measured in milliseconds */
     private final long tickLengthThreshold;
 
     private final ExceedingTicksFilter filter;
 
-    protected TickedAsyncDataAggregator(ThreadGrouper threadGrouper, boolean ignoreSleeping, TickReporter tickReporter, int tickLengthThreshold) {
-        super(threadGrouper, ignoreSleeping);
+    protected TickedAsyncDataAggregator(SamplerSettings settings, TickReporter tickReporter, int tickLengthThreshold) {
+        super(settings);
         this.tickLengthThreshold = TimeUnit.MILLISECONDS.toMicros(tickLengthThreshold);
         this.filter = new ExceedingTicksFilter(tickLengthThreshold);
-        tickReporter.addCallback(this.filter);
-        this.closeCallback = () -> tickReporter.removeCallback(this.filter);
+        this.tickReporter = tickReporter;
+    }
+
+    void start() {
+        this.tickReporter.addCallback(this.filter);
     }
 
     @Override
@@ -68,7 +70,7 @@ public class TickedAsyncDataAggregator extends AsyncDataAggregator {
 
     @Override
     public void close() {
-        this.closeCallback.run();
+        this.tickReporter.removeCallback(this.filter);
     }
 
 }

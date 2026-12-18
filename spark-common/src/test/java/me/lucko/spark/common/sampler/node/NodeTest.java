@@ -42,11 +42,11 @@ public class NodeTest {
     private static final StackTraceNode.Describer<AsyncStackTraceElement> STACK_TRACE_DESCRIBER = (element, parent) -> new StackTraceNode.AsyncDescription(element.getClassName(), element.getMethodName(), element.getMethodDescription());
     private static final int WINDOW = 10;
 
-    private static final AsyncStackTraceElement NODE_0 = new AsyncStackTraceElement("java.lang.Thread", "run", "()V");
-    private static final AsyncStackTraceElement NODE_1_1 = new AsyncStackTraceElement("test.Foo", "run", "()V");
-    private static final AsyncStackTraceElement NODE_1_2_1 = new AsyncStackTraceElement("test.Foo", "example", "()V");
-    private static final AsyncStackTraceElement NODE_2_1 = new AsyncStackTraceElement("test.Bar", "run", "()V");
-    private static final AsyncStackTraceElement NODE_2_2_1 = new AsyncStackTraceElement("test.Bar", "example", "()V");
+    private static final AsyncStackTraceElement NODE_0 = new AsyncStackTraceElement("java.lang.Thread", "run", "()V", false);
+    private static final AsyncStackTraceElement NODE_1_1 = new AsyncStackTraceElement("test.Foo", "run", "()V", false);
+    private static final AsyncStackTraceElement NODE_1_2_1 = new AsyncStackTraceElement("test.Foo", "example", "()V", false);
+    private static final AsyncStackTraceElement NODE_2_1 = new AsyncStackTraceElement("test.Bar", "run", "()V", false);
+    private static final AsyncStackTraceElement NODE_2_2_1 = new AsyncStackTraceElement("test.Bar", "example", "()V", false);
 
     private static final AsyncStackTraceElement[] STACK_1 = {NODE_1_2_1, NODE_1_1, NODE_0};
     private static final AsyncStackTraceElement[] STACK_2 = {NODE_2_2_1, NODE_2_1, NODE_0};
@@ -66,7 +66,7 @@ public class NodeTest {
         ThreadNode threadNode = new ThreadNode("Test Thread");
         assertEquals(0, threadNode.getTimeWindows().size());
 
-        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, TimeUnit.SECONDS.toMicros(1), WINDOW);
+        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, STACK_1.length - 1, TimeUnit.SECONDS.toMicros(1), WINDOW);
 
         Collection<StackTraceNode> children1 = threadNode.getChildren();
         assertEquals(1, children1.size());
@@ -81,7 +81,7 @@ public class NodeTest {
         assertEquals(StackTraceNode.NULL_LINE_NUMBER, node1.getParentLineNumber());
         assertEquals(TimeUnit.SECONDS.toMicros(1), node1.getTimeAccumulator(WINDOW).longValue());
 
-        threadNode.log(STACK_TRACE_DESCRIBER, STACK_2, TimeUnit.SECONDS.toMicros(1), WINDOW);
+        threadNode.log(STACK_TRACE_DESCRIBER, STACK_2, STACK_2.length - 1, TimeUnit.SECONDS.toMicros(1), WINDOW);
         assertEquals(TimeUnit.SECONDS.toMicros(2), node1.getTimeAccumulator(WINDOW).longValue());
 
         Collection<StackTraceNode> children2 = node1.getChildren();
@@ -96,9 +96,9 @@ public class NodeTest {
     @Test
     public void testExport() {
         ThreadNode threadNode = new ThreadNode("Test Thread");
-        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, TimeUnit.SECONDS.toMicros(1), WINDOW);
-        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, TimeUnit.SECONDS.toMicros(1), WINDOW + 1);
-        threadNode.log(STACK_TRACE_DESCRIBER, STACK_2, TimeUnit.SECONDS.toMicros(1), WINDOW + 1);
+        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, STACK_1.length - 1, TimeUnit.SECONDS.toMicros(1), WINDOW);
+        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, STACK_1.length - 1, TimeUnit.SECONDS.toMicros(1), WINDOW + 1);
+        threadNode.log(STACK_TRACE_DESCRIBER, STACK_2, STACK_2.length - 1, TimeUnit.SECONDS.toMicros(1), WINDOW + 1);
 
         ProtoTimeEncoder timeEncoder = new ProtoTimeEncoder(SamplerMode.EXECUTION.valueTransformer(), ImmutableList.of(threadNode));
         int[] keys = timeEncoder.getKeys();
@@ -158,8 +158,8 @@ public class NodeTest {
     @Test
     public void testRemoveTimeWindows() {
         ThreadNode threadNode = new ThreadNode("Test Thread");
-        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, TimeUnit.SECONDS.toMicros(1), WINDOW);
-        threadNode.log(STACK_TRACE_DESCRIBER, STACK_2, TimeUnit.SECONDS.toMicros(1), WINDOW + 1);
+        threadNode.log(STACK_TRACE_DESCRIBER, STACK_1, STACK_1.length - 1, TimeUnit.SECONDS.toMicros(1), WINDOW);
+        threadNode.log(STACK_TRACE_DESCRIBER, STACK_2, STACK_2.length - 1, TimeUnit.SECONDS.toMicros(1), WINDOW + 1);
 
         StackTraceNode threadRunNode = threadNode.getChildren().iterator().next();
         Collection<StackTraceNode> fooBarNodes = threadRunNode.getChildren();

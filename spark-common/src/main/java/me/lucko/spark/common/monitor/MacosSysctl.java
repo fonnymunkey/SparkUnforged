@@ -20,48 +20,35 @@
 
 package me.lucko.spark.common.monitor;
 
-import org.checkerframework.checker.nullness.qual.NonNull;
+import com.sun.jna.Library;
+import com.sun.jna.Native;
+import com.sun.jna.NativeLong;
+import com.sun.jna.Pointer;
+import com.sun.jna.ptr.NativeLongByReference;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
-
-/**
- * Utility for reading from sysctl on macOS systems.
- */
-public enum MacosSysctl {
-
-    SYSCTL("sysctl", "-a"),;
-
-    private static final boolean SUPPORTED = System.getProperty("os.name").toLowerCase(Locale.ROOT).replace(" ", "").equals("macosx");
-
-    private final String[] cmdArgs;
-
-    MacosSysctl(String... cmdArgs) {
-        this.cmdArgs = cmdArgs;
+public final class MacosSysctl {
+    private MacosSysctl() {
     }
 
-    public @NonNull List<String> read() {
-        if (SUPPORTED) {
-            ProcessBuilder process = new ProcessBuilder(this.cmdArgs).redirectErrorStream(true);
-            try (BufferedReader buf = new BufferedReader(new InputStreamReader(process.start().getInputStream()))) {
-                List<String> lines = new ArrayList<>();
-
-                String line;
-                while ((line = buf.readLine()) != null) {
-                    lines.add(line);
-                }
-
-                return lines;
-            } catch (Exception e) {
-                // ignore
+    public static @Nullable String read(String name) {
+        try {
+            byte[] data = new byte[256];
+            NativeLongByReference size = new NativeLongByReference(new NativeLong(data.length));
+            if (LibSystem.INSTANCE.sysctlbyname(name, data, size, null, new NativeLong(0)) != 0) {
+                return null;
             }
+            String text = Native.toString(data, "UTF-8").trim();
+            return text.isEmpty() ? null : text;
+        } catch (LinkageError | SecurityException | UnsupportedOperationException e) {
+            return null;
         }
+    }
 
-        return Collections.emptyList();
+    private interface LibSystem extends Library {
+        LibSystem INSTANCE = Native.loadLibrary(LibSystem.class);
+
+        int sysctlbyname(String name, byte[] data, NativeLongByReference size, Pointer newValue, NativeLong newSize);
     }
 }
 

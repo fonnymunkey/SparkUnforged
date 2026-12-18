@@ -34,11 +34,17 @@ public class AsyncStackTraceElement {
     private final String methodName;
     /** The method description */
     private final String methodDescription;
+    private final boolean nativeMethod;
 
-    public AsyncStackTraceElement(String className, String methodName, String methodDescription) {
+    public AsyncStackTraceElement(String className, String methodName, String methodDescription, boolean nativeMethod) {
         this.className = className;
         this.methodName = methodName;
         this.methodDescription = methodDescription;
+        this.nativeMethod = nativeMethod;
+    }
+
+    public boolean isNativeMethod() {
+        return this.nativeMethod;
     }
 
     public String getClassName() {

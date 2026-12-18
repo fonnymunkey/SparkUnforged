@@ -23,6 +23,7 @@ package me.lucko.spark.common.sampler.async;
 import com.google.common.collect.ImmutableMap;
 import me.lucko.spark.common.sampler.async.jfr.JfrReader;
 
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
@@ -117,7 +118,8 @@ public class ProfileSegment {
             result = new AsyncStackTraceElement(
                     AsyncStackTraceElement.NATIVE_CALL,
                     new String(methodName, StandardCharsets.UTF_8),
-                    null
+                    null,
+                    true
             );
         } else {
             // java method
@@ -125,7 +127,8 @@ public class ProfileSegment {
             result = new AsyncStackTraceElement(
                     new String(className, StandardCharsets.UTF_8).replace('/', '.'),
                     new String(methodName, StandardCharsets.UTF_8),
-                    new String(methodDesc, StandardCharsets.UTF_8)
+                    new String(methodDesc, StandardCharsets.UTF_8),
+                    Modifier.isNative(methodRef.modifiers)
             );
         }
 

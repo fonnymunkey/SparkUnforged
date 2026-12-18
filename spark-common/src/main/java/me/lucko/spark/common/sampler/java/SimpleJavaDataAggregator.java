@@ -20,7 +20,7 @@
 
 package me.lucko.spark.common.sampler.java;
 
-import me.lucko.spark.common.sampler.ThreadGrouper;
+import me.lucko.spark.common.sampler.SamplerSettings;
 import me.lucko.spark.common.sampler.aggregator.DataAggregator;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerMetadata;
 
@@ -31,8 +31,8 @@ import java.util.concurrent.ExecutorService;
  * Basic implementation of {@link DataAggregator}.
  */
 public class SimpleJavaDataAggregator extends JavaDataAggregator {
-    public SimpleJavaDataAggregator(ExecutorService workerPool, ThreadGrouper threadGrouper, int interval, boolean ignoreSleeping) {
-        super(workerPool, threadGrouper, interval, ignoreSleeping);
+    public SimpleJavaDataAggregator(ExecutorService workerPool, SamplerSettings settings) {
+        super(workerPool, settings);
     }
 
     @Override

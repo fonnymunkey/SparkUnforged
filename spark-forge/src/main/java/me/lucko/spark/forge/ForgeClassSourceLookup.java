@@ -25,18 +25,43 @@
 package me.lucko.spark.forge;
 
 import me.lucko.spark.common.sampler.source.ClassSourceLookup;
+import net.minecraftforge.fml.common.ModContainer;
 
-public class ForgeClassSourceLookup implements ClassSourceLookup {
+import java.io.File;
+import java.net.MalformedURLException;
+import java.net.URISyntaxException;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 
-    //TODO: figure out solution for this
-    @Override
-    public String identify(Class<?> clazz) {
-        /*
-        if (clazz.getClassLoader() instanceof TransformingClassLoader) {
-            String name = clazz.getModule().getName();
-            return name.equals("forge") || name.equals("minecraft") ? null : name;
+public class ForgeClassSourceLookup extends ClassSourceLookup.ByCodeSource {
+    private final Map<Path, String> sources = new HashMap<>();
+
+    public ForgeClassSourceLookup(Iterable<? extends ModContainer> mods) {
+        for (ModContainer mod : mods) {
+            File source = mod.getSource();
+            if (source == null) {
+                continue;
+            }
+            Path path = source.toPath().toAbsolutePath().normalize();
+            String id = mod.getModId().toLowerCase(Locale.ROOT);
+            this.sources.merge(path, id, (first, second) -> first.equals(second) ? first : "");
         }
-        */
-        return null;
+        this.sources.values().removeIf(id -> id.isEmpty() || id.equals("minecraft") || id.equals("forge") || id.equals("fml") || id.equals("mcp"));
+    }
+
+    @Override
+    public String identify(Class<?> clazz) throws URISyntaxException, MalformedURLException {
+        String name = clazz.getName();
+        if (name.startsWith("net.minecraft.") || name.startsWith("net.minecraftforge.")) {
+            return null;
+        }
+        return super.identify(clazz);
+    }
+
+    @Override
+    public String identifyFile(Path path) {
+        return this.sources.get(path);
     }
 }

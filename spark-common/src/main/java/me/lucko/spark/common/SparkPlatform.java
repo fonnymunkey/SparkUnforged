@@ -42,6 +42,7 @@ import me.lucko.spark.common.command.modules.TickMonitoringModule;
 import me.lucko.spark.common.command.sender.CommandSender;
 import me.lucko.spark.common.command.tabcomplete.CompletionSupplier;
 import me.lucko.spark.common.command.tabcomplete.TabCompleter;
+import me.lucko.spark.common.monitor.Metrics;
 import me.lucko.spark.common.monitor.cpu.CpuMonitor;
 import me.lucko.spark.common.monitor.memory.GarbageCollectorStatistics;
 import me.lucko.spark.common.monitor.net.NetworkMonitor;
@@ -63,14 +64,13 @@ import me.lucko.spark.common.util.config.Configuration;
 import me.lucko.spark.common.util.config.FileConfiguration;
 import me.lucko.spark.common.util.config.RuntimeConfiguration;
 import me.lucko.spark.common.util.log.SparkStaticLogger;
+import me.lucko.spark.common.ws.TrustedKeyStore;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -103,10 +103,8 @@ public class SparkPlatform {
     private final Configuration configuration;
     private final String viewerUrl;
     private final BytebinClient bytebinClient;
-    //TODO:Fix sockets
-    //private final BytesocksClient bytesocksClient;
-    //TODO:Fix sockets
-    //private final TrustedKeyStore trustedKeyStore;
+    private final String bytesocksHost;
+    private final TrustedKeyStore trustedKeyStore;
     private final boolean disableResponseBroadcast;
     private final List<CommandModule> commandModules;
     private final List<Command> commands;
@@ -119,6 +117,7 @@ public class SparkPlatform {
     private final TickStatistics tickStatistics;
     private final PingStatistics pingStatistics;
     private final PlatformStatisticsProvider statisticsProvider;
+    private final Metrics metrics;
     private Map<String, GarbageCollectorStatistics> startupGcStatistics = ImmutableMap.of();
     private long serverNormalOperationStartTime;
     private final AtomicBoolean enabled = new AtomicBoolean(false);
@@ -139,15 +138,10 @@ public class SparkPlatform {
 
         this.viewerUrl = this.configuration.getOrSaveString("viewerUrl", "https://spark.lucko.me/");
         String bytebinUrl = this.configuration.getOrSaveString("bytebinUrl", "https://spark-usercontent.lucko.me/");
-        //TODO:Fix sockets
-        //String bytesocksHost = this.configuration.getString("bytesocksHost", "spark-usersockets.lucko.me");
+        this.bytesocksHost = this.configuration.getString("bytesocksHost", "spark-usersockets.lucko.me");
 
         this.bytebinClient = new BytebinClient(bytebinUrl, "spark-plugin");
-
-        //TODO:Fix sockets
-        //this.bytesocksClient = BytesocksClient.create(bytesocksHost, "spark-plugin");
-        //TODO:Fix sockets
-        //this.trustedKeyStore = new TrustedKeyStore(this.configuration);
+        this.trustedKeyStore = new TrustedKeyStore(this.configuration);
 
         this.disableResponseBroadcast = this.configuration.getOrSaveBoolean("disableResponseBroadcast", false);
 
@@ -184,6 +178,7 @@ public class SparkPlatform {
         this.pingStatistics = pingProvider != null ? new PingStatistics(pingProvider) : null;
 
         this.statisticsProvider = new PlatformStatisticsProvider(this);
+        this.metrics = new Metrics(this);
     }
 
     public void enable() {
@@ -199,11 +194,9 @@ public class SparkPlatform {
             this.tickReporter.addCallback((TickReporter.Callback) this.tickStatistics);
             this.tickReporter.start();
         }
-        if (this.pingStatistics != null) {
-            this.pingStatistics.start();
-        }
         CpuMonitor.ensureMonitoring();
         NetworkMonitor.ensureMonitoring();
+        this.metrics.start();
 
         // poll startup GC statistics after plugins & the world have loaded
         this.plugin.executeAsync(() -> {
@@ -225,9 +218,7 @@ public class SparkPlatform {
         if (this.tickReporter != null) {
             this.tickReporter.close();
         }
-        if (this.pingStatistics != null) {
-            this.pingStatistics.close();
-        }
+        this.metrics.close();
 
         for (CommandModule module : this.commandModules) {
             module.close();
@@ -259,18 +250,14 @@ public class SparkPlatform {
     public BytebinClient getBytebinClient() {
         return this.bytebinClient;
     }
-    //TODO:Fix sockets
-/*
-    public BytesocksClient getBytesocksClient() {
-        return this.bytesocksClient;
+
+    public String getBytesocksHost() {
+        return this.bytesocksHost;
     }
- */
-    //TODO:Fix sockets
-/*
+
     public TrustedKeyStore getTrustedKeyStore() {
         return this.trustedKeyStore;
     }
- */
 
     public boolean shouldBroadcastResponse() {
         return !this.disableResponseBroadcast;
@@ -298,6 +285,10 @@ public class SparkPlatform {
 
     public TickReporter getTickReporter() {
         return this.tickReporter;
+    }
+
+    public Metrics getMetrics() {
+        return this.metrics;
     }
 
     public PlatformStatisticsProvider getStatisticsProvider() {
@@ -332,15 +323,10 @@ public class SparkPlatform {
         return this.enabled.get();
     }
 
-    public Path resolveSaveFile(String prefix, String extension) {
-        Path pluginFolder = Paths.get(this.plugin.getPluginDirectory() + File.separator + "data");
-        try {
-            Files.createDirectories(pluginFolder);
-        } catch (IOException e) {
-            // ignore
-        }
-
-        return pluginFolder.resolve(prefix + "-" + DATE_TIME_FORMATTER.format(LocalDateTime.now()) + "." + extension);
+    public Path resolveSaveFile(String prefix, String extension) throws IOException {
+        Path directory = this.plugin.getReportDirectory();
+        Files.createDirectories(directory);
+        return directory.resolve(prefix + "-" + DATE_TIME_FORMATTER.format(LocalDateTime.now()) + "." + extension);
     }
 
     private List<Command> getAvailableCommands(CommandSender sender) {

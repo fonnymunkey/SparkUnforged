@@ -64,9 +64,6 @@ public class JavaSampler extends AbstractSampler implements Runnable {
     /** The main sampling task */
     private ScheduledFuture<?> task;
 
-    /** The task to send statistics to the viewer socket */
-    private ScheduledFuture<?> socketStatisticsTask;
-
     /** The thread management interface for the current JVM */
     private final ThreadMXBean threadBean = ManagementFactory.getThreadMXBean();
 
@@ -78,12 +75,12 @@ public class JavaSampler extends AbstractSampler implements Runnable {
     
     public JavaSampler(SparkPlatform platform, SamplerSettings settings) {
         super(platform, settings);
-        this.dataAggregator = new SimpleJavaDataAggregator(this.workerPool, settings.threadGrouper(), settings.interval(), settings.ignoreSleeping());
+        this.dataAggregator = new SimpleJavaDataAggregator(this.workerPool, settings);
     }
 
     public JavaSampler(SparkPlatform platform, SamplerSettings settings, TickHook tickHook, int tickLengthThreshold) {
         super(platform, settings);
-        this.dataAggregator = new TickedJavaDataAggregator(this.workerPool, settings.threadGrouper(), settings.interval(), settings.ignoreSleeping(), tickHook, tickLengthThreshold);
+        this.dataAggregator = new TickedJavaDataAggregator(this.workerPool, settings, tickHook, tickLengthThreshold);
     }
 
     @Override
@@ -109,10 +106,6 @@ public class JavaSampler extends AbstractSampler implements Runnable {
         super.stop(cancelled);
 
         this.task.cancel(false);
-
-        if (this.socketStatisticsTask != null) {
-            this.socketStatisticsTask.cancel(false);
-        }
 
         if (!cancelled) {
             // collect statistics for the final window
@@ -144,17 +137,10 @@ public class JavaSampler extends AbstractSampler implements Runnable {
         }
     }
 
-    //TODO:Fix sockets
-    /*
     @Override
-    public void attachSocket(ViewerSocket socket) {
-        super.attachSocket(socket);
-
-        if (this.socketStatisticsTask == null) {
-            this.socketStatisticsTask = this.workerPool.scheduleAtFixedRate(this::sendStatisticsToSocket, 10, 10, TimeUnit.SECONDS);
-        }
+    protected ScheduledExecutorService getScheduler() {
+        return this.workerPool;
     }
-     */
 
     private final class InsertDataTask implements Runnable {
         private final ThreadInfo[] threadDumps;
@@ -176,7 +162,7 @@ public class JavaSampler extends AbstractSampler implements Runnable {
 
             // if we have just stepped over into a new window...
             int previousWindow = JavaSampler.this.lastWindow.getAndUpdate(previous -> Math.max(this.window, previous));
-            if (previousWindow != 0 && previousWindow != this.window) {
+            if (previousWindow != 0 && previousWindow < this.window) {
 
                 // record the start time for the new window
                 JavaSampler.this.windowStatisticsCollector.recordWindowStartTime(this.window);
@@ -189,14 +175,22 @@ public class JavaSampler extends AbstractSampler implements Runnable {
                 JavaSampler.this.dataAggregator.pruneData(predicate);
                 JavaSampler.this.windowStatisticsCollector.pruneStatistics(predicate);
 
-                //TODO:Fix sockets
-                //JavaSampler.this.workerPool.execute(JavaSampler.this::processWindowRotate);
+                processWindowRotate();
             }
         }
     }
 
     @Override
     public SamplerData toProto(SparkPlatform platform, ExportProps exportProps) {
+        if (this.workerPool.isShutdown()) {
+            try {
+                this.workerPool.awaitTermination(15, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted waiting for profiler samples", e);
+            }
+        }
+
         SamplerData.Builder proto = SamplerData.newBuilder();
         if (exportProps.channelInfo() != null) {
             proto.setChannelInfo(exportProps.channelInfo());

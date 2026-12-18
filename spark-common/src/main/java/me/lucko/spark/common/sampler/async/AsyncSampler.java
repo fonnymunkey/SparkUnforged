@@ -36,9 +36,7 @@ import me.lucko.spark.common.tick.TickHook;
 import me.lucko.spark.common.util.SparkThreadFactory;
 import me.lucko.spark.proto.SparkSamplerProtos.SamplerData;
 
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntPredicate;
 import java.util.logging.Level;
@@ -67,17 +65,14 @@ public class AsyncSampler extends AbstractSampler {
     private AsyncProfilerJob currentJob;
 
     /** The executor used for scheduling and management */
-    private ScheduledExecutorService scheduler;
-
-    /** The task to send statistics to the viewer socket */
-    private ScheduledFuture<?> socketStatisticsTask;
+    private final ScheduledThreadPoolExecutor scheduler;
 
     public AsyncSampler(SparkPlatform platform, SamplerSettings settings, SampleCollector<?> collector) {
-        this(platform, settings, collector, new AsyncDataAggregator(settings.threadGrouper(), settings.ignoreSleeping()), false);
+        this(platform, settings, collector, new AsyncDataAggregator(settings), false);
     }
 
     public AsyncSampler(SparkPlatform platform, SamplerSettings settings, SampleCollector<?> collector, int tickLengthThreshold) {
-        this(platform, settings, collector, new TickedAsyncDataAggregator(settings.threadGrouper(), settings.ignoreSleeping(), platform.getTickReporter(), tickLengthThreshold), true);
+        this(platform, settings, collector, new TickedAsyncDataAggregator(settings, platform.getTickReporter(), tickLengthThreshold), true);
     }
 
     private AsyncSampler(SparkPlatform platform, SamplerSettings settings, SampleCollector<?> collector, AsyncDataAggregator dataAggregator, boolean forceNanoTime) {
@@ -86,12 +81,13 @@ public class AsyncSampler extends AbstractSampler {
         this.dataAggregator = dataAggregator;
         this.forceNanoTime = forceNanoTime;
         this.profilerAccess = AsyncProfilerAccess.getInstance(platform);
-        this.scheduler = Executors.newSingleThreadScheduledExecutor(
+        this.scheduler = new ScheduledThreadPoolExecutor(1,
                 new ThreadFactoryBuilder()
                         .setNameFormat("spark-async-sampler-worker-thread")
                         .setUncaughtExceptionHandler(SparkThreadFactory.EXCEPTION_HANDLER)
                         .build()
         );
+        this.scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
     }
 
     /**
@@ -111,22 +107,26 @@ public class AsyncSampler extends AbstractSampler {
         AsyncProfilerJob job = this.profilerAccess.startNewProfilerJob();
         job.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
         job.start();
-        this.windowStatisticsCollector.recordWindowStartTime(window);
         this.currentJob = job;
-
-        // rotate the sampler job to put data into a new window
-        boolean shouldNotRotate = this.sampleCollector instanceof SampleCollector.Allocation && ((SampleCollector.Allocation) this.sampleCollector).isLiveOnly();
-        if (!shouldNotRotate) {
-            this.scheduler.scheduleAtFixedRate(
-                    this::rotateProfilerJob,
-                    ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
-                    ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
-                    TimeUnit.SECONDS
-            );
+        try {
+            if (this.dataAggregator instanceof TickedAsyncDataAggregator) {
+                ((TickedAsyncDataAggregator) this.dataAggregator).start();
+            }
+            this.windowStatisticsCollector.recordWindowStartTime(window);
+            if (supportsLiveViewer()) {
+                this.scheduler.scheduleAtFixedRate(
+                        this::rotateProfilerJob,
+                        ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
+                        ProfilingWindowUtils.WINDOW_SIZE_SECONDS,
+                        TimeUnit.SECONDS
+                );
+            }
+            recordInitialGcStats();
+            scheduleTimeout();
+        } catch (RuntimeException e) {
+            stopIfActive(true);
+            throw e;
         }
-
-        recordInitialGcStats();
-        scheduleTimeout();
     }
 
     private void rotateProfilerJob() {
@@ -137,38 +137,36 @@ public class AsyncSampler extends AbstractSampler {
                     return;
                 }
 
-                try {
-                    // stop the previous job
+                int previousWindow = previousJob.getWindow();
+                int window = previousWindow + 1;
+                if (getMode() == SamplerMode.LOCK) {
+                    previousJob.flushWindow(this.dataAggregator);
+                } else {
                     previousJob.stop();
-                } catch (Exception e) {
-                    this.platform.getPlugin().log(Level.WARNING, "Failed to stop previous profiler job", e);
+                    AsyncProfilerJob newJob = this.profilerAccess.startNewProfilerJob();
+                    newJob.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
+                    newJob.start();
+                    this.currentJob = newJob;
                 }
-
-                // start a new job
-                int window = previousJob.getWindow() + 1;
-                AsyncProfilerJob newJob = this.profilerAccess.startNewProfilerJob();
-                newJob.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime);
-                newJob.start();
                 this.windowStatisticsCollector.recordWindowStartTime(window);
-                this.currentJob = newJob;
 
                 // collect statistics for the previous window
                 try {
-                    this.windowStatisticsCollector.measureNow(previousJob.getWindow());
+                    this.windowStatisticsCollector.measureNow(previousWindow);
                 } catch (Exception e) {
                     this.platform.getPlugin().log(Level.WARNING, "Failed to measure window statistics", e);
                 }
 
-                // aggregate the output of the previous job
-                previousJob.aggregate(this.dataAggregator);
+                if (previousJob != this.currentJob) {
+                    previousJob.aggregate(this.dataAggregator);
+                }
 
                 // prune data older than the history size
                 IntPredicate predicate = ProfilingWindowUtils.keepHistoryBefore(window);
                 this.dataAggregator.pruneData(predicate);
                 this.windowStatisticsCollector.pruneStatistics(predicate);
 
-                //TODO:Fix sockets
-                //this.scheduler.execute(this::processWindowRotate);
+                processWindowRotate();
             }
         } catch (Throwable e) {
             this.platform.getPlugin().log(Level.WARNING, "Exception occurred while rotating profiler job", e);
@@ -181,14 +179,11 @@ public class AsyncSampler extends AbstractSampler {
         }
 
         long delay = this.autoEndTime - System.currentTimeMillis();
-        if (delay <= 0) {
-            return;
-        }
-
         this.scheduler.schedule(() -> {
             try {
-                stop(false);
-                this.future.complete(this);
+                if (stopIfActive(false)) {
+                    this.future.complete(this);
+                }
             } catch (Exception e) {
                 this.future.completeExceptionally(e);
             }
@@ -200,42 +195,42 @@ public class AsyncSampler extends AbstractSampler {
      */
     @Override
     public void stop(boolean cancelled) {
-        super.stop(cancelled);
+        stopIfActive(cancelled);
+    }
 
+    private boolean stopIfActive(boolean cancelled) {
         synchronized (this.currentJobMutex) {
-            this.currentJob.stop();
-            if (!cancelled) {
-                this.windowStatisticsCollector.measureNow(this.currentJob.getWindow());
-                this.currentJob.aggregate(this.dataAggregator);
-            } else {
-                this.currentJob.deleteOutputFile();
+            AsyncProfilerJob job = this.currentJob;
+            if (job == null) {
+                return false;
             }
             this.currentJob = null;
-        }
-
-        if (this.socketStatisticsTask != null) {
-            this.socketStatisticsTask.cancel(false);
-        }
-
-        if (this.scheduler != null) {
             this.scheduler.shutdown();
-            this.scheduler = null;
+            try {
+                super.stop(cancelled);
+                job.stop();
+                if (cancelled) {
+                    job.deleteOutputFile();
+                } else {
+                    this.windowStatisticsCollector.measureNow(job.getWindow());
+                    job.aggregate(this.dataAggregator);
+                }
+                return true;
+            } finally {
+                this.dataAggregator.close();
+            }
         }
-        this.dataAggregator.close();
     }
 
-    //TODO:Fix sockets
-/*
     @Override
-    public void attachSocket(ViewerSocket socket) {
-        super.attachSocket(socket);
-
-        if (this.socketStatisticsTask == null) {
-            this.socketStatisticsTask = this.scheduler.scheduleAtFixedRate(this::sendStatisticsToSocket, 10, 10, TimeUnit.SECONDS);
-        }
+    public boolean supportsLiveViewer() {
+        return !(this.sampleCollector instanceof SampleCollector.Allocation && ((SampleCollector.Allocation) this.sampleCollector).isLiveOnly());
     }
 
- */
+    @Override
+    protected ScheduledThreadPoolExecutor getScheduler() {
+        return this.scheduler;
+    }
 
     @Override
     public SamplerType getType() {
