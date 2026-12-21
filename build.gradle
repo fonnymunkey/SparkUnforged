@@ -19,7 +19,7 @@ subprojects {
     ext {
         baseVersion = '1.11'
         //patchVersion = determinePatchVersion()
-        patchVersion = '140'
+        patchVersion = '202'
         pluginVersion = baseVersion + '.' + patchVersion
         pluginDescription = 'spark is a performance profiling plugin/mod for Minecraft clients, servers and proxies.'
 
