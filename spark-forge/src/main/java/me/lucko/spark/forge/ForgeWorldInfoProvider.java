@@ -29,6 +29,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import me.lucko.spark.common.platform.world.AbstractChunkInfo;
 import me.lucko.spark.common.platform.world.CountMap;
 import me.lucko.spark.common.platform.world.WorldInfoProvider;
+import me.lucko.spark.forge.mixin.ChunkProviderClientAccessorMixin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.Entity;
@@ -70,14 +71,16 @@ public abstract class ForgeWorldInfoProvider implements WorldInfoProvider {
         public CountsResult pollCounts() {
             int players = this.server.getCurrentPlayerCount();
             int entities = 0;
+            int tileEntities = 0;
             int chunks = 0;
 
-            for(WorldServer level : this.server.worlds) {
+            for (WorldServer level : this.server.worlds) {
                 entities += level.loadedEntityList.size();
+                tileEntities += level.loadedTileEntityList.size();
                 chunks += level.getChunkProvider().getLoadedChunkCount();
             }
 
-            return new CountsResult(players, entities, -1, chunks);
+            return new CountsResult(players, entities, tileEntities, chunks);
         }
 
         @Override
@@ -117,11 +120,8 @@ public abstract class ForgeWorldInfoProvider implements WorldInfoProvider {
                 return null;
             }
 
-            int entities = level.loadedEntityList.size();
-            //int chunks = level.getChunkProvider().getLoadedChunkCount();
-            int chunks = 0;
-
-            return new CountsResult(-1, entities, -1, chunks);
+            int chunks = ((ChunkProviderClientAccessorMixin) level.getChunkProvider()).spark$getLoadedChunks().size();
+            return new CountsResult(level.playerEntities.size(), level.loadedEntityList.size(), level.loadedTileEntityList.size(), chunks);
         }
 
         @Override

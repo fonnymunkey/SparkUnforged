@@ -41,6 +41,7 @@ public class JfrReader implements Closeable {
     private ByteBuffer buf;
     private final long fileSize;
     private long filePosition;
+    private long nextChunkOffset;
     private byte state;
 
     public long startNanos = Long.MAX_VALUE;
@@ -69,6 +70,7 @@ public class JfrReader implements Closeable {
     private int executionSample;
     private int nativeMethodSample;
     private int wallClockSample;
+    private boolean hasWallTimeSpan;
     private int allocationInNewTLAB;
     private int allocationOutsideTLAB;
     private int allocationSample;
@@ -77,16 +79,29 @@ public class JfrReader implements Closeable {
     private int threadPark;
     private int activeSetting;
 
-    public JfrReader(Path path) throws IOException { // spark - Path instead of String
-        this.ch = FileChannel.open(path, StandardOpenOption.READ); // spark - Path instead of String
-        this.buf = ByteBuffer.allocateDirect(BUFFER_SIZE);
-        this.fileSize = ch.size();
+    public JfrReader(Path path) throws IOException {
+        this(path, 0);
+    }
 
-        buf.flip();
-        ensureBytes(CHUNK_HEADER_SIZE);
-        if (!readChunk(0)) {
-            throw new IOException("Incomplete JFR file");
+    public JfrReader(Path path, long offset) throws IOException {
+        this.ch = FileChannel.open(path, StandardOpenOption.READ);
+        try {
+            this.buf = ByteBuffer.allocateDirect(BUFFER_SIZE);
+            this.fileSize = ch.size();
+            this.filePosition = offset;
+            ch.position(offset);
+            buf.flip();
+            if (!ensureBytes(CHUNK_HEADER_SIZE) || !readChunk(0)) {
+                throw new IOException("Incomplete JFR file");
+            }
+        } catch (IOException | RuntimeException e) {
+            ch.close();
+            throw e;
         }
+    }
+
+    public long nextChunkOffset() {
+        return nextChunkOffset;
     }
 
     public JfrReader(ByteBuffer buf) throws IOException {
@@ -159,6 +174,10 @@ public class JfrReader implements Closeable {
             int size = getVarint();
             int type = getVarint();
 
+            if (size <= 0) {
+                throw new IOException("Corrupted JFR recording: invalid event size");
+            }
+
             if (type == 'L' && buf.getInt(pos) == CHUNK_SIGNATURE) {
                 if (state != STATE_NEW_CHUNK && stopAtNewChunk) {
                     buf.position(pos);
@@ -205,12 +224,15 @@ public class JfrReader implements Closeable {
         return null;
     }
 
-    private ExecutionSample readExecutionSample(boolean hasSamples) {
+    private ExecutionSample readExecutionSample(boolean wall) {
         long time = getVarlong();
         int tid = getVarint();
         int stackTraceId = getVarint();
         int threadState = getVarint();
-        int samples = hasSamples ? getVarint() : 1;
+        int samples = wall ? getVarint() : 1;
+        if (wall && hasWallTimeSpan) {
+            getVarlong();
+        }
         return new ExecutionSample(time, tid, stackTraceId, threadState, samples);
     }
 
@@ -225,18 +247,21 @@ public class JfrReader implements Closeable {
     }
 
     private LiveObject readLiveObject() {
-        long time = getVarlong();
+        getVarlong();
         int tid = getVarint();
         int stackTraceId = getVarint();
         int classId = getVarint();
         long allocationSize = getVarlong();
-        long allocatimeTime = getVarlong();
-        return new LiveObject(time, tid, stackTraceId, classId, allocationSize, allocatimeTime);
+        long allocationTime = getVarlong();
+        return new LiveObject(allocationTime, tid, stackTraceId, classId, allocationSize);
     }
 
     private ContendedLock readContendedLock(boolean hasTimeout) {
         long time = getVarlong();
         long duration = getVarlong();
+        if (ticksPerSec > 0 && ticksPerSec != 1_000_000_000L) {
+            duration = (long) (duration * (1_000_000_000d / ticksPerSec));
+        }
         int tid = getVarint();
         int stackTraceId = getVarint();
         int classId = getVarint();
@@ -282,6 +307,7 @@ public class JfrReader implements Closeable {
             return false;
         }
 
+        nextChunkOffset = chunkStart + chunkSize;
         chunkStartNanos = buf.getLong(pos + 32);
         chunkEndNanos = buf.getLong(pos + 32) + buf.getLong(pos + 40);
         chunkStartTicks = buf.getLong(pos + 48);
@@ -444,7 +470,7 @@ public class JfrReader implements Closeable {
             long sig = getVarlong();
             int modifiers = getVarint();
             int hidden = getVarint();
-            methods.put(id, new MethodRef(cls, name, sig));
+            methods.put(id, new MethodRef(cls, name, sig, modifiers));
         }
         stackFrames.preallocate(count); // spark - preallocate frames size
     }
@@ -536,7 +562,9 @@ public class JfrReader implements Closeable {
     private void cacheEventTypes() {
         executionSample = getTypeId("jdk.ExecutionSample");
         nativeMethodSample = getTypeId("jdk.NativeMethodSample");
-        wallClockSample = getTypeId("profiler.WallClockSample");
+        JfrClass wallClass = typesByName.get("profiler.WallClockSample");
+        wallClockSample = wallClass != null ? wallClass.id : -1;
+        hasWallTimeSpan = wallClass != null && wallClass.field("timeSpan") != null;
         allocationInNewTLAB = getTypeId("jdk.ObjectAllocationInNewTLAB");
         allocationOutsideTLAB = getTypeId("jdk.ObjectAllocationOutsideTLAB");
         allocationSample = getTypeId("jdk.ObjectAllocationSample");
@@ -730,11 +758,13 @@ public class JfrReader implements Closeable {
         public final long cls;
         public final long name;
         public final long sig;
+        public final int modifiers;
 
-        public MethodRef(long cls, long name, long sig) {
+        public MethodRef(long cls, long name, long sig, int modifiers) {
             this.cls = cls;
             this.name = name;
             this.sig = sig;
+            this.modifiers = modifiers;
         }
     }
 
@@ -800,7 +830,7 @@ public class JfrReader implements Closeable {
         }
     }
 
-    static class ContendedLock extends Event {
+    public static class ContendedLock extends Event {
         public final long duration;
         public final int classId;
 
@@ -930,16 +960,14 @@ public class JfrReader implements Closeable {
         }
     }
 
-    static class LiveObject extends Event {
+    public static class LiveObject extends Event {
         public final int classId;
         public final long allocationSize;
-        public final long allocationTime;
 
-        public LiveObject(long time, int tid, int stackTraceId, int classId, long allocationSize, long allocationTime) {
-            super(time, tid, stackTraceId);
+        public LiveObject(long allocationTime, int tid, int stackTraceId, int classId, long allocationSize) {
+            super(allocationTime, tid, stackTraceId);
             this.classId = classId;
             this.allocationSize = allocationSize;
-            this.allocationTime = allocationTime;
         }
 
         @Override

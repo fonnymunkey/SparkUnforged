@@ -41,7 +41,9 @@ import me.lucko.spark.common.sampler.Sampler;
 import me.lucko.spark.common.util.FormatUtil;
 import me.lucko.spark.common.util.MediaTypes;
 import me.lucko.spark.common.util.RollingAverage;
+import me.lucko.spark.common.util.SparkThreadFactory;
 import me.lucko.spark.common.util.StatisticFormatter;
+import me.lucko.spark.common.ws.ViewerSession;
 import me.lucko.spark.proto.SparkProtos;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -51,11 +53,16 @@ import java.lang.management.MemoryMXBean;
 import java.lang.management.MemoryPoolMXBean;
 import java.lang.management.MemoryType;
 import java.lang.management.MemoryUsage;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
@@ -71,6 +78,13 @@ import static net.kyori.adventure.text.format.NamedTextColor.WHITE;
 import static net.kyori.adventure.text.format.TextDecoration.BOLD;
 
 public class HealthModule implements CommandModule {
+    public interface DashboardSender extends CommandSender {
+        boolean bindDashboards(HealthModule module);
+    }
+
+    private volatile List<ViewerSession> dashboards = new CopyOnWriteArrayList<>();
+    private ScheduledExecutorService dashboardScheduler;
+    private boolean closed;
 
     @Override
     public void registerCommands(Consumer<Command> consumer) {
@@ -91,11 +105,31 @@ public class HealthModule implements CommandModule {
 
         consumer.accept(Command.builder()
                 .aliases("healthreport", "health", "ht")
+                .allowSubCommand(true)
+                .argumentUsage("dashboard", "stop", null)
+                .argumentUsage("upload", "", null)
+                .argumentUsage("show", "memory", null)
+                .argumentUsage("show", "network", null)
                 .argumentUsage("upload", null)
                 .argumentUsage("memory", null)
                 .argumentUsage("network", null)
-                .executor(HealthModule::healthReport)
-                .tabCompleter((platform, sender, arguments) -> TabCompleter.completeForOpts(arguments, "--upload", "--memory", "--network"))
+                .executor(this::healthReport)
+                .tabCompleter((platform, sender, arguments) -> {
+                    if (arguments.size() <= 1) {
+                        return TabCompleter.completeForOpts(arguments, "dashboard", "upload", "show", "--upload", "--memory", "--network");
+                    }
+                    String first = arguments.get(0);
+                    if ("dashboard".equalsIgnoreCase(first)) {
+                        return TabCompleter.completeForOpts(arguments, "--stop");
+                    }
+                    if ("show".equalsIgnoreCase(first)) {
+                        return TabCompleter.completeForOpts(arguments, "--memory", "--network");
+                    }
+                    if (first.startsWith("--")) {
+                        return TabCompleter.completeForOpts(arguments, "--upload", "--memory", "--network");
+                    }
+                    return Collections.emptyList();
+                })
                 .build()
         );
     }
@@ -191,11 +225,26 @@ public class HealthModule implements CommandModule {
         );
     }
 
-    private static void healthReport(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
-        resp.replyPrefixed(text("Generating server health report..."));
+    private void healthReport(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
+        String subCommand = arguments.subCommand();
+        boolean dashboard = "dashboard".equalsIgnoreCase(subCommand);
+        boolean upload = "upload".equalsIgnoreCase(subCommand);
+        if (subCommand != null && !dashboard && !upload && !"show".equalsIgnoreCase(subCommand)) {
+            throw new Arguments.ParseException("Expected 'show', 'upload' or 'dashboard'.");
+        }
 
-        if (arguments.boolFlag("upload")) {
-            uploadHealthReport(platform, sender, resp, arguments);
+        List<ViewerSession> sessions = dashboard ? this.dashboards : null;
+        if (dashboard && sender instanceof DashboardSender && !((DashboardSender) sender).bindDashboards(this)) {
+            return;
+        }
+        if (dashboard && arguments.boolFlag("stop")) {
+            resp.replyPrefixed(text(stopDashboards() ? "Stopped all health dashboards." : "No health dashboards are running."));
+            return;
+        }
+
+        resp.replyPrefixed(text("Generating server health report..."));
+        if (dashboard || upload || (subCommand == null && arguments.boolFlag("upload"))) {
+            uploadHealthReport(platform, sender, resp, sessions);
             return;
         }
 
@@ -223,7 +272,8 @@ public class HealthModule implements CommandModule {
         resp.reply(report);
     }
 
-    private static void uploadHealthReport(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
+    private void uploadHealthReport(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, List<ViewerSession> sessions) {
+        boolean dashboard = sessions != null;
         SparkProtos.HealthMetadata.Builder metadata = SparkProtos.HealthMetadata.newBuilder();
         SparkMetadata.gather(platform, sender.toData(), platform.getStartupGcStatistics()).writeTo(metadata);
 
@@ -235,11 +285,29 @@ public class HealthModule implements CommandModule {
             data.putAllTimeWindowStatistics(activeSampler.exportWindowStatistics());
         }
 
+        ViewerSession socket = null;
         try {
+            if (dashboard) {
+                if (sessions != this.dashboards) {
+                    return;
+                }
+                socket = new ViewerSession(platform);
+                if (!registerDashboard(platform, sessions, socket)) {
+                    socket.close();
+                    return;
+                }
+                data.setChannelInfo(socket.getChannelInfo());
+            }
             String key = platform.getBytebinClient().postContent(data.build(), MediaTypes.SPARK_HEALTH_MEDIA_TYPE).key();
+            if (dashboard && sessions != this.dashboards) {
+                return;
+            }
+            if (socket != null && !socket.isOpen()) {
+                throw new IllegalStateException("The live viewer disconnected during upload");
+            }
             String url = platform.getViewerUrl() + key;
 
-            resp.broadcastPrefixed(text("Health report:", GOLD));
+            resp.broadcastPrefixed(text(dashboard ? "Health dashboard:" : "Health report:", GOLD));
             resp.broadcast(text()
                     .content(url)
                     .color(GRAY)
@@ -247,11 +315,86 @@ public class HealthModule implements CommandModule {
                     .build()
             );
 
-            platform.getActivityLog().addToLog(Activity.urlActivity(resp.senderData(), System.currentTimeMillis(), "Health report", url));
+            platform.getActivityLog().addToLog(Activity.urlActivity(resp.senderData(), System.currentTimeMillis(), dashboard ? "Health dashboard" : "Health report", url));
         } catch (Exception e) {
-            resp.broadcastPrefixed(text("An error occurred whilst uploading the data.", RED));
-            platform.getPlugin().log(Level.SEVERE, "An error occurred whilst uploading data", e);
+            if (socket != null) {
+                removeDashboard(socket);
+            }
+            if (dashboard && sessions != this.dashboards) {
+                return;
+            }
+            String message = dashboard ? "Unable to open the health dashboard." : "An error occurred whilst uploading the data.";
+            resp.broadcastPrefixed(text(message, RED));
+            platform.getPlugin().log(Level.SEVERE, message, e);
         }
+    }
+
+    private synchronized boolean registerDashboard(SparkPlatform platform, List<ViewerSession> sessions, ViewerSession socket) {
+        if (this.closed || sessions != this.dashboards) {
+            return false;
+        }
+        sessions.add(socket);
+        if (this.dashboardScheduler == null) {
+            int interval = ViewerSession.STATISTICS_INTERVAL_SECONDS;
+            this.dashboardScheduler = Executors.newSingleThreadScheduledExecutor(new SparkThreadFactory());
+            this.dashboardScheduler.scheduleAtFixedRate(() -> updateDashboards(platform, sessions), interval, interval, TimeUnit.SECONDS);
+        }
+        return true;
+    }
+
+    private void updateDashboards(SparkPlatform platform, List<ViewerSession> sessions) {
+        try {
+            boolean active = false;
+            for (ViewerSession socket : sessions) {
+                socket.checkTimeout();
+                if (!socket.isOpen()) {
+                    removeDashboard(socket);
+                } else if (socket.hasViewer()) {
+                    active = true;
+                }
+            }
+            if (!active) {
+                return;
+            }
+
+            SparkProtos.PlatformStatistics stats = platform.getStatisticsProvider().getPlatformStatistics(platform.getStartupGcStatistics(), false);
+            SparkProtos.SystemStatistics system = platform.getStatisticsProvider().getSystemStatistics();
+            SparkProtos.Metrics metrics = platform.getMetrics().exportProto();
+            for (ViewerSession socket : sessions) {
+                socket.sendUpdatedStatistics(stats, system, metrics);
+            }
+        } catch (Exception e) {
+            platform.getPlugin().log(Level.WARNING, "Unable to update the health dashboard", e);
+        }
+    }
+
+    private synchronized void removeDashboard(ViewerSession socket) {
+        this.dashboards.remove(socket);
+        if (this.dashboards.isEmpty()) {
+            stopDashboardScheduler();
+        }
+        socket.close();
+    }
+
+    private void stopDashboardScheduler() {
+        if (this.dashboardScheduler != null) {
+            this.dashboardScheduler.shutdown();
+            this.dashboardScheduler = null;
+        }
+    }
+
+    public synchronized boolean stopDashboards() {
+        List<ViewerSession> sessions = this.dashboards;
+        this.dashboards = new CopyOnWriteArrayList<>();
+        stopDashboardScheduler();
+        sessions.forEach(ViewerSession::close);
+        return !sessions.isEmpty();
+    }
+
+    @Override
+    public synchronized void close() {
+        this.closed = true;
+        stopDashboards();
     }
 
     private static void addTickStats(List<Component> report, TickStatistics tickStatistics) {

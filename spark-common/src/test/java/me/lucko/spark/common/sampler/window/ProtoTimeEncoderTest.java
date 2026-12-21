@@ -27,8 +27,6 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ProtoTimeEncoderTest {
 
@@ -41,8 +39,7 @@ public class ProtoTimeEncoderTest {
         assertArrayEquals(new double[]{0, 100, 0, 0}, encoder.encode(ImmutableMap.of(3, longAdder(100))));
         assertArrayEquals(new double[]{0, 100, 200, 0}, encoder.encode(ImmutableMap.of(3, longAdder(100), 5, longAdder(200))));
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> encoder.encode(ImmutableMap.of(9, longAdder(300))));
-        assertTrue(ex.getMessage().startsWith("No index for key 9"));
+        assertArrayEquals(new double[]{0, 0, 0, 200}, encoder.encode(ImmutableMap.of(7, longAdder(200), 9, longAdder(300))));
     }
 
     private static LongAdder longAdder(long l) {

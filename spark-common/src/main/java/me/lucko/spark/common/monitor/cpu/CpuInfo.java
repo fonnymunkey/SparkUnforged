@@ -22,17 +22,12 @@ package me.lucko.spark.common.monitor.cpu;
 
 import me.lucko.spark.common.monitor.LinuxProc;
 import me.lucko.spark.common.monitor.MacosSysctl;
-import me.lucko.spark.common.monitor.WindowsWmic;
+import me.lucko.spark.common.monitor.WindowsRegistry;
 
-import java.util.regex.Pattern;
-
-/**
- * Small utility to query the CPU model on Linux and Windows systems.
- */
 public enum CpuInfo {
     ;
 
-    private static final Pattern SPACE_COLON_SPACE_PATTERN = Pattern.compile("\\s+:\\s");
+    private static final String MODEL = detectModel();
 
     /**
      * Queries the CPU model.
@@ -40,25 +35,31 @@ public enum CpuInfo {
      * @return the cpu model
      */
     public static String queryCpuModel() {
-        for (String line : LinuxProc.CPUINFO.read()) {
-            String[] splitLine = SPACE_COLON_SPACE_PATTERN.split(line);
-            if (splitLine[0].equals("model name") || splitLine[0].equals("Processor")) {
-                return splitLine[1];
+        return MODEL;
+    }
+
+    private static String detectModel() {
+        String os = System.getProperty("os.name", "");
+        if (os.startsWith("Windows")) {
+            String model = WindowsRegistry.cpuName();
+            return model == null ? "" : model;
+        }
+        if (os.equals("Mac OS X") || os.equals("macOS")) {
+            String model = MacosSysctl.read("machdep.cpu.brand_string");
+            return model == null ? "" : model;
+        }
+        if (os.equals("Linux")) {
+            for (String line : LinuxProc.CPUINFO.read()) {
+                int colon = line.indexOf(':');
+                if (colon < 0) {
+                    continue;
+                }
+                String key = line.substring(0, colon).trim();
+                if (key.equals("model name") || key.equals("Processor")) {
+                    return line.substring(colon + 1).trim();
+                }
             }
         }
-
-        for (String line : WindowsWmic.CPU_GET_NAME.read()) {
-            if (line.startsWith("Name")) {
-                return line.substring(5).trim();
-            }
-        }
-
-        for (String line : MacosSysctl.SYSCTL.read()) {
-            if (line.startsWith("machdep.cpu.brand_string:")) {
-                return line.substring("machdep.cpu.brand_string:".length()).trim();
-            }
-        }
-
         return "";
     }
 

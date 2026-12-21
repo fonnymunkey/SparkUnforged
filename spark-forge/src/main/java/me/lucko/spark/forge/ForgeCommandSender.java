@@ -71,7 +71,7 @@ public class ForgeCommandSender extends AbstractCommandSender<ICommandSender> {
 
     @Override
     public void sendMessage(Component message) {
-        ITextComponent component = ITextComponent.Serializer.jsonToComponent(GsonComponentSerializer.gson().serialize(message));
+        ITextComponent component = ITextComponent.Serializer.jsonToComponent(GsonComponentSerializer.colorDownsamplingGson().serialize(message));
         Objects.requireNonNull(component, "component");
         super.delegate.sendMessage(component);
     }

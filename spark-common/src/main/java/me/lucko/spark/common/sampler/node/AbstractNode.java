@@ -52,11 +52,10 @@ public abstract class AbstractNode {
      */
     protected LongAdder getTimeAccumulator(int window) {
         LongAdder adder = this.times.get(window);
-        if (adder == null) {
-            adder = new LongAdder();
-            this.times.put(window, adder);
+        if (adder != null) {
+            return adder;
         }
-        return adder;
+        return this.times.computeIfAbsent(window, key -> new LongAdder());
     }
 
     /**

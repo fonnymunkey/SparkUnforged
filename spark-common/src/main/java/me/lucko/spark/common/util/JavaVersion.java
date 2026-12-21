@@ -32,13 +32,12 @@ public enum JavaVersion {
 
     @VisibleForTesting
     static int parseJavaVersion(String version) {
-        if (version.startsWith("1.")) {
-            // Java 8 and below
-            return Integer.parseInt(version.substring(2, 3));
-        } else {
-            // Java 9 and above
-            return Integer.parseInt(version.split("\\.")[0]);
+        int start = version.startsWith("1.") ? 2 : 0;
+        int end = start;
+        while (end < version.length() && Character.isDigit(version.charAt(end))) {
+            end++;
         }
+        return Integer.parseInt(version.substring(start, end));
     }
 
     public static int getJavaVersion() {

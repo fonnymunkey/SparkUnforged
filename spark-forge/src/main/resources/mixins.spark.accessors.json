@@ -9,7 +9,8 @@
     "MinecraftServerAccessorMixin"
   ],
   "client": [
-    "MinecraftAccessorMixin"
+    "MinecraftAccessorMixin",
+    "ChunkProviderClientAccessorMixin"
   ],
   "injectors": {
     "maxShiftBy": 10

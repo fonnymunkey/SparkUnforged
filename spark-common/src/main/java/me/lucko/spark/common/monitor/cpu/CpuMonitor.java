@@ -40,6 +40,8 @@ public enum CpuMonitor {
     private static final String OPERATING_SYSTEM_BEAN = "java.lang:type=OperatingSystem";
     /** The OperatingSystemMXBean instance */
     private static final OperatingSystemMXBean BEAN;
+    private static volatile double lastSystemLoad = -1;
+    private static volatile double lastProcessLoad = -1;
 
     // Rolling averages for system/process data
     private static final RollingAverage SYSTEM_AVERAGE_10_SEC = new RollingAverage(10);
@@ -130,9 +132,14 @@ public enum CpuMonitor {
         return PROCESS_AVERAGE_15_MIN.mean();
     }
 
-    /**
-     * Task to poll CPU loads and add to the rolling averages in the enclosing class.
-     */
+    public static double lastSystemLoad() {
+        return lastSystemLoad;
+    }
+
+    public static double lastProcessLoad() {
+        return lastProcessLoad;
+    }
+
     private static final class RollingAverageCollectionTask implements Runnable {
         private final RollingAverage[] systemAverages = new RollingAverage[]{
                 SYSTEM_AVERAGE_10_SEC,
@@ -147,8 +154,10 @@ public enum CpuMonitor {
 
         @Override
         public void run() {
-            BigDecimal systemCpuLoad = new BigDecimal(systemLoad());
-            BigDecimal processCpuLoad = new BigDecimal(processLoad());
+            lastSystemLoad = systemLoad();
+            lastProcessLoad = processLoad();
+            BigDecimal systemCpuLoad = new BigDecimal(lastSystemLoad);
+            BigDecimal processCpuLoad = new BigDecimal(lastProcessLoad);
 
             if (systemCpuLoad.signum() != -1) { // if value is not negative
                 for (RollingAverage average : this.systemAverages) {

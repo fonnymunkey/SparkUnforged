@@ -32,6 +32,11 @@ public interface Configuration {
 
     void save();
 
+    default void update(Runnable change) {
+        change.run();
+        save();
+    }
+
     String getString(String path, String def);
 
     boolean getBoolean(String path, boolean def);

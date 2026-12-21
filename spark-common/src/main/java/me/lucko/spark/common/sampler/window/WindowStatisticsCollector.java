@@ -121,7 +121,7 @@ public class WindowStatisticsCollector {
      * @param window the window
      */
     public void measureNow(int window) {
-        this.stats.computeIfAbsent(window, this::measure);
+        this.stats.compute(window, (key, current) -> current == null || current == ZERO ? measure(key) : current);
     }
 
     /**

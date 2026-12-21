@@ -48,6 +48,15 @@ class CombinedConfiguration implements Configuration {
     }
 
     @Override
+    public void update(Runnable change) {
+        for (Configuration configuration : this.configurations) {
+            Runnable nested = change;
+            change = () -> configuration.update(nested);
+        }
+        change.run();
+    }
+
+    @Override
     public String getString(String path, String def) {
         String result = def;
         for (Configuration configuration : this.configurations) {

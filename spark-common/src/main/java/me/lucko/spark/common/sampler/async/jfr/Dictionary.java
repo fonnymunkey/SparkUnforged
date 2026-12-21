@@ -32,10 +32,15 @@ public class Dictionary<T> {
     }
     // spark end
 
-    public void put(long key, T value) {
-        if (key == 0) {
-            throw new IllegalArgumentException("Zero key not allowed");
+    private static long remapKey(long key) {
+        if (key == Long.MIN_VALUE) {
+            throw new IllegalArgumentException("Invalid JFR dictionary key: " + key);
         }
+        return key ^ Long.MIN_VALUE;
+    }
+
+    public void put(long key, T value) {
+        key = remapKey(key);
 
         int mask = keys.length - 1;
         int i = hashCode(key) & mask;
@@ -56,6 +61,7 @@ public class Dictionary<T> {
 
     @SuppressWarnings("unchecked")
     public T get(long key) {
+        key = remapKey(key);
         int mask = keys.length - 1;
         int i = hashCode(key) & mask;
         while (keys[i] != key && keys[i] != 0) {
@@ -68,7 +74,7 @@ public class Dictionary<T> {
     public void forEach(Visitor<T> visitor) {
         for (int i = 0; i < keys.length; i++) {
             if (keys[i] != 0) {
-                visitor.visit(keys[i], (T) values[i]);
+                visitor.visit(keys[i] ^ Long.MIN_VALUE, (T) values[i]);
             }
         }
     }

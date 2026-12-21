@@ -22,6 +22,7 @@ package me.lucko.spark.forge.mixin;
 
 import me.lucko.spark.forge.ForgeLoadingSamplerModule;
 import me.lucko.spark.forge.ForgeSparkMod;
+import me.lucko.spark.forge.plugin.ForgeSparkPlugin;
 import net.minecraftforge.fml.common.LoadController;
 import net.minecraftforge.fml.common.event.*;
 import org.spongepowered.asm.mixin.Mixin;
@@ -43,6 +44,9 @@ public abstract class LoadControllerMixin {
     public void spark_loadController_propogateStateMessage_head(FMLEvent stateEvent, CallbackInfo ci) {
         if(ForgeSparkMod.getActiveLoadingPlugin() != null) {
             StateEnum state = StateEnum.getState(stateEvent);
+            if (state == StateEnum.CONSTRUCTION) {
+                ForgeSparkPlugin.captureGpuMetadata();
+            }
             if(!state.equals(StateEnum.NONE)) {
                 //Stop coremod profiler manually
                 if(state.equals(StateEnum.CONSTRUCTION) && ForgeSparkMod.getActiveLoadingPlugin().getPlatform().getConfiguration().getBoolean(StateEnum.COREMOD.getConfigValue(), false)) {

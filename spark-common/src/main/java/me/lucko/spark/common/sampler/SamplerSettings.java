@@ -31,14 +31,16 @@ public class SamplerSettings {
     private final long autoEndTime;
     private final boolean runningInBackground;
     private final boolean ignoreSleeping;
+    private final boolean ignoreNative;
 
-    public SamplerSettings(int interval, ThreadDumper threadDumper, ThreadGrouper threadGrouper, long autoEndTime, boolean runningInBackground, boolean ignoreSleeping) {
+    public SamplerSettings(int interval, ThreadDumper threadDumper, ThreadGrouper threadGrouper, long autoEndTime, boolean runningInBackground, boolean ignoreSleeping, boolean ignoreNative) {
         this.interval = interval;
         this.threadDumper = threadDumper;
         this.threadGrouper = threadGrouper;
         this.autoEndTime = autoEndTime;
         this.runningInBackground = runningInBackground;
         this.ignoreSleeping = ignoreSleeping;
+        this.ignoreNative = ignoreNative;
     }
 
     public int interval() {
@@ -63,5 +65,9 @@ public class SamplerSettings {
 
     public boolean ignoreSleeping() {
         return this.ignoreSleeping;
+    }
+
+    public boolean ignoreNative() {
+        return this.ignoreNative;
     }
 }

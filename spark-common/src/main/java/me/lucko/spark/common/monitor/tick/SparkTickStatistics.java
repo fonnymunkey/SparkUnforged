@@ -54,7 +54,8 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
     private final TpsRollingAverage tps15Min = new TpsRollingAverage(60 * 15);
     private final TpsRollingAverage[] tpsAverages = {this.tps5Sec, this.tps10Sec, this.tps1Min, this.tps5Min, this.tps15Min};
 
-    private boolean durationSupported = false;
+    private volatile long tpsSamples;
+    private volatile long durationSamples;
     private final RollingAverage tickDuration10Sec = new RollingAverage(TPS * 10);
     private final RollingAverage tickDuration1Min = new RollingAverage(TPS * 60);
     private final RollingAverage tickDuration5Min = new RollingAverage(TPS * 60 * 5);
@@ -62,9 +63,17 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
 
     private long last = 0;
 
+    public long tpsSamples() {
+        return this.tpsSamples;
+    }
+
+    public long durationSamples() {
+        return this.durationSamples;
+    }
+
     @Override
     public boolean isDurationSupported() {
-        return this.durationSupported;
+        return this.durationSamples != 0;
     }
 
     @Override
@@ -94,15 +103,16 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
         }
 
         this.last = now;
+        this.tpsSamples++;
     }
 
     @Override
     public void onTick(double duration) {
-        this.durationSupported = true;
         BigDecimal decimal = new BigDecimal(duration);
         for (RollingAverage rollingAverage : this.tickDurationAverages) {
             rollingAverage.add(decimal);
         }
+        this.durationSamples++;
     }
 
     @Override
@@ -132,7 +142,7 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
 
     @Override
     public DoubleAverageInfo duration10Sec() {
-        if (!this.durationSupported) {
+        if (!isDurationSupported()) {
             return null;
         }
         return this.tickDuration10Sec;
@@ -140,7 +150,7 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
 
     @Override
     public DoubleAverageInfo duration1Min() {
-        if (!this.durationSupported) {
+        if (!isDurationSupported()) {
             return null;
         }
         return this.tickDuration1Min;
@@ -148,7 +158,7 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
 
     @Override
     public DoubleAverageInfo duration5Min() {
-        if (!this.durationSupported) {
+        if (!isDurationSupported()) {
             return null;
         }
         return this.tickDuration5Min;
@@ -182,7 +192,7 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
             }
         }
 
-        public void add(BigDecimal x, long t, BigDecimal total) {
+        public synchronized void add(BigDecimal x, long t, BigDecimal total) {
             this.time -= this.times[this.index];
             this.total = this.total.subtract(this.samples[this.index].multiply(new BigDecimal(this.times[this.index])));
             this.samples[this.index] = x;
@@ -194,7 +204,7 @@ public class SparkTickStatistics implements TickHook.Callback, TickReporter.Call
             }
         }
 
-        public double getAverage() {
+        public synchronized double getAverage() {
             return this.total.divide(new BigDecimal(this.time), 30, RoundingMode.HALF_UP).doubleValue();
         }
     }

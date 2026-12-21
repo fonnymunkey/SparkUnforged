@@ -20,61 +20,37 @@
 
 package me.lucko.spark.common.monitor.ping;
 
-import me.lucko.spark.common.monitor.MonitoringExecutor;
+import me.lucko.spark.common.monitor.Metrics;
 import me.lucko.spark.common.util.RollingAverage;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.math.BigDecimal;
 import java.util.Map;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Provides statistics for player ping RTT to the server.
  */
-public final class PingStatistics implements Runnable, AutoCloseable {
-    private static final int QUERY_RATE_SECONDS = 10;
-    private static final int WINDOW_SIZE_SECONDS = (int) TimeUnit.MINUTES.toSeconds(15); // 900
-    private static final int WINDOW_SIZE = WINDOW_SIZE_SECONDS / QUERY_RATE_SECONDS; // 90
+public final class PingStatistics {
+    private static final int WINDOW_SIZE = (int) (TimeUnit.MINUTES.toMillis(15) / Metrics.INTERVAL_MILLIS);
 
     /** The platform function that provides player ping times */
     private final PlayerPingProvider provider;
     /** Rolling average of the median ping across all players */
     private final RollingAverage rollingAverage = new RollingAverage(WINDOW_SIZE);
 
-    /** The scheduler task that polls pings and calculates the rolling average */
-    private ScheduledFuture<?> future;
-
     public PingStatistics(PlayerPingProvider provider) {
         this.provider = provider;
     }
 
-    /**
-     * Starts the statistics monitor
-     */
-    public void start() {
-        if (this.future != null) {
-            throw new IllegalStateException();
-        }
-        this.future = MonitoringExecutor.INSTANCE.scheduleAtFixedRate(this, QUERY_RATE_SECONDS, QUERY_RATE_SECONDS, TimeUnit.SECONDS);
-    }
-
-    @Override
-    public void close() {
-        if (this.future != null) {
-            this.future.cancel(false);
-            this.future = null;
-        }
-    }
-
-    @Override
-    public void run() {
+    public @Nullable PingSummary poll() {
         PingSummary summary = currentSummary();
         if (summary.total() == 0) {
-            return;
+            return null;
         }
 
         this.rollingAverage.add(BigDecimal.valueOf(summary.median()));
+        return summary;
     }
 
     /**

@@ -26,7 +26,6 @@ package me.lucko.spark.common.command.modules;
 
 import com.google.common.collect.Iterables;
 
-import me.lucko.bytesocks.client.BytesocksClient;
 import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.activitylog.Activity;
 import me.lucko.spark.common.command.Arguments;
@@ -47,11 +46,13 @@ import me.lucko.spark.common.sampler.source.ClassSourceLookup;
 import me.lucko.spark.common.tick.TickHook;
 import me.lucko.spark.common.util.FormatUtil;
 import me.lucko.spark.common.util.MediaTypes;
+import me.lucko.spark.common.ws.ViewerSocket;
 import me.lucko.spark.proto.SparkSamplerProtos;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -82,13 +83,17 @@ public class SamplerModule implements CommandModule {
                 .aliases("profiler", "sampler")
                 .allowSubCommand(true)
                 .argumentUsage("info", "", null)
-                //.argumentUsage("open", "", null)//TODO:Fix sockets
+                .argumentUsage("open", "", null)
+                .argumentUsage("trust-viewer", "id", "client id")
                 .argumentUsage("start", "timeout", "timeout seconds")
                 .argumentUsage("start", "thread *", null)
                 .argumentUsage("start", "thread", "thread name")
                 .argumentUsage("start", "only-ticks-over", "tick length millis")
                 .argumentUsage("start", "interval", "interval millis")
+                .argumentUsage("start", "ignore-sleeping", null)
+                .argumentUsage("start", "ignore-native", null)
                 .argumentUsage("start", "alloc", null)
+                .argumentUsage("start", "lock", null)
                 .argumentUsage("stop", "", null)
                 .argumentUsage("cancel", "", null)
                 .executor(this::profiler)
@@ -101,16 +106,24 @@ public class SamplerModule implements CommandModule {
                             opts = new ArrayList<>(Arrays.asList("--comment", "--save-to-file"));
                             opts.removeAll(arguments);
                         }
+                        if (subCommand.equals("open")) {
+                            opts = new ArrayList<>(Arrays.asList("--comment", "--separate-parent-calls"));
+                            opts.removeAll(arguments);
+                        }
+                        if (subCommand.equals("trust-viewer") && !arguments.contains("--id")) {
+                            opts = Collections.singletonList("--id");
+                        }
                         if (subCommand.equals("start")) {
                             opts = new ArrayList<>(Arrays.asList("--timeout", "--regex", "--combine-all",
-                                    "--not-combined", "--interval", "--only-ticks-over", "--force-java-sampler", "--alloc", "--alloc-live-only"));
+                                    "--not-combined", "--interval", "--only-ticks-over", "--ignore-sleeping", "--ignore-native",
+                                    "--force-java-sampler", "--alloc", "--alloc-live-only", "--lock"));
                             opts.removeAll(arguments);
                             opts.add("--thread"); // allowed multiple times
                         }
                     }
 
                     return TabCompleter.create()
-                            .at(0, CompletionSupplier.startsWith(Arrays.asList("info", "start", /*"open",*/ "stop", "cancel")))
+                            .at(0, CompletionSupplier.startsWith(Arrays.asList("info", "start", "open", "trust-viewer", "stop", "cancel")))
                             .from(1, CompletionSupplier.startsWith(opts))
                             .complete(arguments);
                 })
@@ -126,18 +139,15 @@ public class SamplerModule implements CommandModule {
             return;
         }
 
-        //TODO:Fix sockets
-/*
         if (subCommand.equals("open") || arguments.boolFlag("open")) {
-            profilerOpen(platform, sender, resp, arguments);
+            profilerOpen(platform, resp, arguments);
             return;
         }
 
         if (subCommand.equals("trust-viewer") || arguments.boolFlag("trust-viewer")) {
-            profilerTrustViewer(platform, sender, resp, arguments);
+            profilerTrustViewer(platform, resp, arguments);
             return;
         }
- */
 
         if (subCommand.equals("cancel") || arguments.boolFlag("cancel")) {
             profilerCancel(platform, resp);
@@ -162,18 +172,18 @@ public class SamplerModule implements CommandModule {
     }
 
     private void profilerStart(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
+        boolean allocLiveOnly = arguments.boolFlag("alloc-live-only");
+        boolean alloc = arguments.boolFlag("alloc") || allocLiveOnly;
+        boolean lock = arguments.boolFlag("lock");
+        if (lock && alloc) {
+            resp.replyPrefixed(text("The --lock flag cannot be used with --alloc or --alloc-live-only.", RED));
+            return;
+        }
+
         Sampler previousSampler = platform.getSamplerContainer().getActiveSampler();
-        if (previousSampler != null) {
-            if (previousSampler.isRunningInBackground()) {
-                // there is a background profiler running - stop that first
-                resp.replyPrefixed(text("Stopping the background profiler before starting... please wait"));
-                previousSampler.stop(true);
-                platform.getSamplerContainer().unsetActiveSampler(previousSampler);
-            } else {
-                // there is a non-background profiler running - tell the user
-                profilerInfo(platform, resp);
-                return;
-            }
+        if (previousSampler != null && !previousSampler.isRunningInBackground()) {
+            profilerInfo(platform, resp);
+            return;
         }
 
         int timeoutSeconds = arguments.intFlag("timeout");
@@ -188,8 +198,7 @@ public class SamplerModule implements CommandModule {
                     "Consider setting a timeout value over 30 seconds."));
         }
 
-        SamplerMode mode = arguments.boolFlag("alloc") ? SamplerMode.ALLOCATION : SamplerMode.EXECUTION;
-        boolean allocLiveOnly = arguments.boolFlag("alloc-live-only");
+        SamplerMode mode = alloc ? SamplerMode.ALLOCATION : lock ? SamplerMode.LOCK : SamplerMode.EXECUTION;
 
         double interval = arguments.doubleFlag("interval");
         if (interval <= 0) {
@@ -197,6 +206,7 @@ public class SamplerModule implements CommandModule {
         }
 
         boolean ignoreSleeping = arguments.boolFlag("ignore-sleeping");
+        boolean ignoreNative = arguments.boolFlag("ignore-native");
         boolean forceJavaSampler = arguments.boolFlag("force-java-sampler");
 
         Set<String> threads = arguments.stringFlag("thread");
@@ -234,8 +244,6 @@ public class SamplerModule implements CommandModule {
             }
         }
 
-        resp.broadcastPrefixed(text("Starting a new profiler, please wait..."));
-
         SamplerBuilder builder = new SamplerBuilder();
         builder.mode(mode);
         builder.threadDumper(threadDumper);
@@ -245,6 +253,7 @@ public class SamplerModule implements CommandModule {
         }
         builder.samplingInterval(interval);
         builder.ignoreSleeping(ignoreSleeping);
+        builder.ignoreNative(ignoreNative);
         builder.forceJavaSampler(forceJavaSampler);
         builder.allocLiveOnly(allocLiveOnly);
         if (ticksOver != -1) {
@@ -253,16 +262,29 @@ public class SamplerModule implements CommandModule {
 
         Sampler sampler;
         try {
-            sampler = builder.start(platform);
-        } catch (UnsupportedOperationException e) {
+            sampler = builder.build(platform);
+            if (previousSampler != null) {
+                resp.replyPrefixed(text("Stopping the background profiler before starting... please wait"));
+                platform.getSamplerContainer().stopActiveSampler(true);
+            }
+            resp.broadcastPrefixed(text("Starting a new profiler, please wait..."));
+            sampler.start();
+        } catch (UnsupportedOperationException | IllegalStateException | IllegalArgumentException | UncheckedIOException e) {
             resp.replyPrefixed(text(e.getMessage(), RED));
+            if (previousSampler != null && platform.getSamplerContainer().getActiveSampler() == null) {
+                try {
+                    platform.getBackgroundSamplerManager().restartBackgroundSampler();
+                } catch (RuntimeException restartFailure) {
+                    platform.getPlugin().log(Level.WARNING, "Unable to restart the background profiler", restartFailure);
+                }
+            }
             return;
         }
 
         platform.getSamplerContainer().setActiveSampler(sampler);
 
         resp.broadcastPrefixed(text()
-                .append(text((mode == SamplerMode.ALLOCATION ? "Allocation Profiler" : "Profiler") + " is now running!", GOLD))
+                .append(text((alloc ? "Allocation Profiler" : lock ? "Lock Profiler" : "Profiler") + " is now running!", GOLD))
                 .append(space())
                 .append(text("(" + (sampler instanceof AsyncSampler ? "async" : "built-in java") + ")", DARK_GRAY))
                 .build()
@@ -272,9 +294,10 @@ public class SamplerModule implements CommandModule {
             resp.broadcastPrefixed(text("It will run in the background until it is stopped by an admin."));
             resp.broadcastPrefixed(text("To stop the profiler and upload the results, run:"));
             resp.broadcastPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler stop"));
-            //TODO:Fix sockets
-            //resp.broadcastPrefixed(text("To view the profiler while it's running, run:"));
-            //resp.broadcastPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            if (sampler.supportsLiveViewer()) {
+                resp.broadcastPrefixed(text("To view the profiler while it's running, run:"));
+                resp.broadcastPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            }
         } else {
             resp.broadcastPrefixed(text("The results will be automatically returned after the profiler has been running for " + FormatUtil.formatSeconds(timeoutSeconds) + "."));
         }
@@ -325,9 +348,10 @@ public class SamplerModule implements CommandModule {
                 resp.replyPrefixed(text("So far, it has profiled for " + FormatUtil.formatSeconds(runningTime) + "."));
             }
 
-            //TODO:Fix sockets
-            //resp.replyPrefixed(text("To view the profiler while it's running, run:"));
-            //resp.replyPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            if (sampler.supportsLiveViewer()) {
+                resp.replyPrefixed(text("To view the profiler while it's running, run:"));
+                resp.replyPrefixed(cmdPrompt("/" + platform.getPlugin().getCommandName() + " profiler open"));
+            }
 
             long timeout = sampler.getAutoEndTime();
             if (timeout == -1) {
@@ -343,15 +367,7 @@ public class SamplerModule implements CommandModule {
         }
     }
 
-    //TODO:Fix sockets
-/*
-    private void profilerOpen(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
-        BytesocksClient bytesocksClient = platform.getBytesocksClient();
-        if (bytesocksClient == null) {
-            resp.replyPrefixed(text("The live viewer is not supported.", RED));
-            return;
-        }
-
+    private void profilerOpen(SparkPlatform platform, CommandResponseHandler resp, Arguments arguments) {
         Sampler sampler = platform.getSamplerContainer().getActiveSampler();
         if (sampler == null) {
             resp.replyPrefixed(text("The profiler isn't running!"));
@@ -360,34 +376,30 @@ public class SamplerModule implements CommandModule {
             return;
         }
 
-        Sampler.ExportProps exportProps = getExportProps(platform, resp, arguments);
-        handleOpen(platform, bytesocksClient, resp, sampler, exportProps);
+        if (!sampler.supportsLiveViewer()) {
+            resp.replyPrefixed(text("Live-only allocation samples are available only after the profiler stops.", RED));
+            return;
+        }
+
+        handleOpen(platform, resp, sampler, getExportProps(platform, resp, arguments));
     }
- */
-/*
-    private void profilerTrustViewer(SparkPlatform platform, CommandSender sender, CommandResponseHandler resp, Arguments arguments) {
+
+    private void profilerTrustViewer(SparkPlatform platform, CommandResponseHandler resp, Arguments arguments) {
         Set<String> ids = arguments.stringFlag("id");
         if (ids.isEmpty()) {
             resp.replyPrefixed(text("Please provide a client id with '--id <client id>'."));
             return;
         }
 
+        Sampler sampler = platform.getSamplerContainer().getActiveSampler();
         for (String id : ids) {
-            boolean success = platform.getTrustedKeyStore().trustPendingKey(id);
-            if (success) {
-                Sampler sampler = platform.getSamplerContainer().getActiveSampler();
-                if (sampler != null) {
-                    for (ViewerSocket socket : sampler.getAttachedSockets()) {
-                        socket.sendClientTrustedMessage(id);
-                    }
-                }
+            if (sampler != null && sampler.trustViewer(id)) {
                 resp.replyPrefixed(text("Client connected to the viewer using id '" + id + "' is now trusted."));
             } else {
                 resp.replyPrefixed(text("Unable to find pending client with id '" + id + "'."));
             }
         }
     }
- */
 
     private void profilerCancel(SparkPlatform platform, CommandResponseHandler resp) {
         Sampler sampler = platform.getSamplerContainer().getActiveSampler();
@@ -457,8 +469,8 @@ public class SamplerModule implements CommandModule {
         }
 
         if (saveToFile) {
-            Path file = platform.resolveSaveFile("profile", "sparkprofile");
             try {
+                Path file = platform.resolveSaveFile("profile", "sparkprofile");
                 Files.write(file, output.toByteArray());
 
                 resp.broadcastPrefixed(text("Profiler stopped & save complete!", GOLD));
@@ -483,31 +495,24 @@ public class SamplerModule implements CommandModule {
      */
     public static void handleManualSaveFile(SparkPlatform platform, Sampler sampler, Sampler.ExportProps exportProps, String prefix) {
         SparkSamplerProtos.SamplerData output = sampler.toProto(platform, exportProps);
-        Path file = platform.resolveSaveFile(prefix, "sparkprofile");
         try {
+            Path file = platform.resolveSaveFile(prefix, "sparkprofile");
             Files.write(file, output.toByteArray());
             platform.getPlugin().log(Level.INFO, "Loading Profiler data has been saved to: " + file);
             platform.getPlugin().log(Level.INFO, "You can view the file using the web app @ " + platform.getViewerUrl());
 
             platform.getActivityLog().addToLog(Activity.fileActivityManual(new CommandSender.Data("LoadingProfiler", null), System.currentTimeMillis(), "Loading", file.toString()));
         } catch (IOException e) {
-            platform.getPlugin().log(Level.WARNING, "Loading Profiler has encountered an error while saving data: " + prefix);
-            e.printStackTrace();
+            platform.getPlugin().log(Level.WARNING, "Loading Profiler has encountered an error while saving data: " + prefix, e);
         }
     }
 
-    //TODO:Fix sockets
-/*
-    private void handleOpen(SparkPlatform platform, BytesocksClient bytesocksClient, CommandResponseHandler resp, Sampler sampler, Sampler.ExportProps exportProps) {
+    private void handleOpen(SparkPlatform platform, CommandResponseHandler resp, Sampler sampler, Sampler.ExportProps exportProps) {
+        ViewerSocket socket = null;
         try {
-            ViewerSocket socket = new ViewerSocket(platform, bytesocksClient, exportProps);
+            socket = new ViewerSocket(platform, exportProps);
+            String url = platform.getViewerUrl() + socket.upload(sampler);
             sampler.attachSocket(socket);
-            exportProps.channelInfo(socket.getPayload());
-
-            SparkSamplerProtos.SamplerData data = sampler.toProto(platform, exportProps);
-
-            String key = platform.getBytebinClient().postContent(data, MediaTypes.SPARK_SAMPLER_MEDIA_TYPE, "live").key();
-            String url = platform.getViewerUrl() + key;
 
             resp.broadcastPrefixed(text("Profiler live viewer:", GOLD));
             resp.broadcast(text()
@@ -534,11 +539,13 @@ public class SamplerModule implements CommandModule {
 
             platform.getActivityLog().addToLog(Activity.urlActivity(resp.senderData(), System.currentTimeMillis(), "Profiler (live)", url));
         } catch (Exception e) {
+            if (socket != null) {
+                socket.close();
+            }
             resp.replyPrefixed(text("An error occurred whilst opening the live profiler.", RED));
             platform.getPlugin().log(Level.WARNING, "Error whilst opening live profiler", e);
         }
     }
- */
 
     private Sampler.ExportProps getExportProps(SparkPlatform platform, CommandResponseHandler resp, Arguments arguments) {
         return new Sampler.ExportProps()

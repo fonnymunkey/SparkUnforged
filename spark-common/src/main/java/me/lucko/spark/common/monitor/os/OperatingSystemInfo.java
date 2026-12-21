@@ -21,12 +21,15 @@
 package me.lucko.spark.common.monitor.os;
 
 import me.lucko.spark.common.monitor.LinuxProc;
-import me.lucko.spark.common.monitor.WindowsWmic;
+import me.lucko.spark.common.monitor.MacosSysctl;
+import me.lucko.spark.common.monitor.WindowsRegistry;
 
 /**
  * Small utility to query the operating system name & version.
  */
 public final class OperatingSystemInfo {
+    private static final OperatingSystemInfo SYSTEM = detect();
+
     private final String name;
     private final String version;
     private final String arch;
@@ -50,37 +53,59 @@ public final class OperatingSystemInfo {
     }
 
     public static OperatingSystemInfo poll() {
-        String name = null;
-        String version = null;
+        return SYSTEM;
+    }
 
-        for (String line : LinuxProc.OSINFO.read()) {
-            if (line.startsWith("PRETTY_NAME") && line.length() > 13) {
-                name = line.substring(13).replace('"', ' ').trim();
+    private static OperatingSystemInfo detect() {
+        String name = System.getProperty("os.name", "unknown");
+        String version = System.getProperty("os.version", "unknown");
+        String arch = System.getProperty("os.arch", "unknown");
+
+        if (name.startsWith("Windows")) {
+            String product = WindowsRegistry.currentVersion("ProductName");
+            if (product != null) {
+                name = product;
             }
-        }
-
-        for (String line : WindowsWmic.OS_GET_CAPTION_AND_VERSION.read()) {
-            if (line.startsWith("Caption") && line.length() > 18) {
-                // Caption=Microsoft Windows something
-                // \----------------/ = 18 chars
-                name = line.substring(18).trim();
-            } else if (line.startsWith("Version")) {
-                // Version=10.0.something
-                // \------/ = 8 chars
-                version = line.substring(8).trim();
+            String build = WindowsRegistry.currentVersion("CurrentBuildNumber");
+            if (build != null && build.matches("[0-9]{1,9}")) {
+                int number = Integer.parseInt(build);
+                if (number >= 22000 && name.startsWith("Windows 10")) {
+                    name = "Windows 11" + name.substring("Windows 10".length());
+                }
+                String kernel = number >= 10240 ? "10.0" : WindowsRegistry.currentVersion("CurrentVersion");
+                if (kernel != null) {
+                    version = kernel + "." + build;
+                }
             }
+        } else if (name.equals("Mac OS X") || name.equals("macOS")) {
+            String productVersion = MacosSysctl.read("kern.osproductversion");
+            if (productVersion != null) {
+                version = productVersion;
+            }
+        } else if (name.equals("Linux")) {
+            name = linuxDistribution();
         }
-
-        if (name == null) {
-            name = System.getProperty("os.name");
-        }
-
-        if (version == null) {
-            version = System.getProperty("os.version");
-        }
-
-        String arch = System.getProperty("os.arch");
 
         return new OperatingSystemInfo(name, version, arch);
+    }
+
+    private static String linuxDistribution() {
+        String prefix = "PRETTY_NAME=";
+        for (String line : LinuxProc.OSINFO.read()) {
+            if (!line.startsWith(prefix)) {
+                continue;
+            }
+            String name = line.substring(prefix.length()).trim();
+            if (name.length() >= 2) {
+                char first = name.charAt(0);
+                if ((first == '"' || first == '\'') && name.charAt(name.length() - 1) == first) {
+                    name = name.substring(1, name.length() - 1);
+                }
+            }
+            if (!name.isEmpty()) {
+                return name;
+            }
+        }
+        return "Linux";
     }
 }

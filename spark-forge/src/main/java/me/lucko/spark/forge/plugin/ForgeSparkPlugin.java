@@ -26,6 +26,7 @@ package me.lucko.spark.forge.plugin;
 
 import me.lucko.spark.common.SparkPlatform;
 import me.lucko.spark.common.SparkPlugin;
+import me.lucko.spark.common.platform.MetadataProvider;
 import me.lucko.spark.common.sampler.source.ClassSourceLookup;
 import me.lucko.spark.common.sampler.source.SourceMetadata;
 import me.lucko.spark.common.util.SparkThreadFactory;
@@ -35,10 +36,13 @@ import me.lucko.spark.forge.ForgeSparkMod;
 import net.minecraft.command.ICommandSender;
 import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.ModContainer;
+import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
+import net.minecraftforge.fml.relauncher.Side;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -47,6 +51,19 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.logging.Level;
 
 public abstract class ForgeSparkPlugin implements SparkPlugin {
+
+    private static volatile MetadataProvider gpuMetadata;
+
+    public static void captureGpuMetadata() {
+        if (gpuMetadata == null && FMLLaunchHandler.side() == Side.CLIENT) {
+            gpuMetadata = ForgeClientSparkPlugin.queryGpuMetadata();
+        }
+    }
+
+    @Override
+    public MetadataProvider createExtraMetadataProvider() {
+        return gpuMetadata;
+    }
 
     private final ForgeSparkMod mod;
     private final Logger logger;
@@ -82,6 +99,11 @@ public abstract class ForgeSparkPlugin implements SparkPlugin {
     }
 
     @Override
+    public Path getReportDirectory() {
+        return Paths.get("dumps", "spark");
+    }
+
+    @Override
     public void executeAsync(Runnable task) {
         this.scheduler.execute(task);
     }
@@ -110,7 +132,7 @@ public abstract class ForgeSparkPlugin implements SparkPlugin {
 
     @Override
     public ClassSourceLookup createClassSourceLookup() {
-        return new ForgeClassSourceLookup();
+        return new ForgeClassSourceLookup(Loader.instance().getActiveModList());
     }
 
     @Override
